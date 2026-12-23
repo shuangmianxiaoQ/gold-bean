@@ -1,13 +1,5 @@
 const HISTORY_RETENTION_DAYS = 7;
 const DAY_MS = 24 * 60 * 60 * 1_000;
-const MINUTE_MS = 60 * 1_000;
-const CHINA_TIME_OFFSET_MS = 8 * 60 * 60 * 1_000;
-
-interface HistoryQuote {
-  id: string;
-  price: number;
-  sourceTime?: number;
-}
 
 interface HistoryRow {
   quote_id: string;
@@ -31,8 +23,6 @@ const dailyHistoryQuoteIds = [
 ] as const;
 
 const historyQuoteIds = [...minuteHistoryQuoteIds, ...dailyHistoryQuoteIds] as const;
-const minuteHistoryQuoteIdSet = new Set<string>(minuteHistoryQuoteIds);
-const dailyHistoryQuoteIdSet = new Set<string>(dailyHistoryQuoteIds);
 const historyQuoteIdSet = new Set<string>(historyQuoteIds);
 
 export async function historyResponse(url: URL, db: D1Database): Promise<Response> {
@@ -74,52 +64,6 @@ export async function historyResponse(url: URL, db: D1Database): Promise<Respons
     retentionDays: HISTORY_RETENTION_DAYS,
     history,
   }, 200, { "Cache-Control": "public, max-age=60" });
-}
-
-export async function persistHistory(
-  db: D1Database,
-  quotes: HistoryQuote[],
-  scheduledAt: number,
-): Promise<number> {
-  const minuteTimestamp = Math.floor(scheduledAt / MINUTE_MS) * MINUTE_MS;
-  const dailyTimestamp = chinaDayStart(scheduledAt);
-  const statements = quotes.flatMap((quote) => {
-    const isMinute = minuteHistoryQuoteIdSet.has(quote.id);
-    const isDaily = dailyHistoryQuoteIdSet.has(quote.id);
-    if (!isMinute && !isDaily) return [];
-
-    return [db.prepare(`
-      INSERT INTO quote_history (quote_id, sampled_at, price, source_time, granularity)
-      VALUES (?, ?, ?, ?, ?)
-      ON CONFLICT (quote_id, sampled_at) DO UPDATE SET
-        price = excluded.price,
-        source_time = excluded.source_time
-      WHERE quote_history.price <> excluded.price
-    `).bind(
-      quote.id,
-      isMinute ? minuteTimestamp : dailyTimestamp,
-      quote.price,
-      quote.sourceTime ?? scheduledAt,
-      isMinute ? "minute" : "daily",
-    )];
-  });
-
-  if (statements.length === 0) return 0;
-  const results = await db.batch(statements);
-  return results.reduce((total, result) => total + (result.meta.changes ?? 0), 0);
-}
-
-export async function deleteExpiredHistory(db: D1Database, scheduledAt: number): Promise<number> {
-  const cutoff = scheduledAt - HISTORY_RETENTION_DAYS * DAY_MS;
-  const statements = historyQuoteIds.map((quoteId) => db
-    .prepare("DELETE FROM quote_history WHERE quote_id = ? AND sampled_at < ?")
-    .bind(quoteId, cutoff));
-  const results = await db.batch(statements);
-  return results.reduce((total, result) => total + (result.meta.changes ?? 0), 0);
-}
-
-export function chinaDayStart(timestamp: number): number {
-  return Math.floor((timestamp + CHINA_TIME_OFFSET_MS) / DAY_MS) * DAY_MS - CHINA_TIME_OFFSET_MS;
 }
 
 function jsonResponse(

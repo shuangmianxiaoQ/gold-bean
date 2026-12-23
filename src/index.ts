@@ -1,5 +1,5 @@
 import { isCompletePayload, mergeWithFallback, type SourceKey } from "./fallback.ts";
-import { deleteExpiredHistory, historyResponse, persistHistory } from "./history.ts";
+import { historyResponse } from "./history.ts";
 
 const JD_BASE_URL =
   "https://api.jdjygold.com/gw2/generic/jrm/h5/m/stdLatestPrice?productSku=";
@@ -240,23 +240,6 @@ export default {
     }
 
     return jsonResponse(payload, 502, { "X-Gold-Cache": "MISS" });
-  },
-  async scheduled(controller: ScheduledController, env: Env): Promise<void> {
-    const payload = await fetchQuotes();
-    if (!payload.success) throw new Error("No quotes available for history capture");
-
-    const captured = await persistHistory(env.DB, payload.quotes, controller.scheduledTime);
-    let deleted = 0;
-    if (new Date(controller.scheduledTime).getUTCMinutes() === 7) {
-      deleted = await deleteExpiredHistory(env.DB, controller.scheduledTime);
-    }
-
-    console.log(JSON.stringify({
-      event: "history_capture",
-      scheduledAt: controller.scheduledTime,
-      captured,
-      deleted,
-    }));
   },
 } satisfies ExportedHandler<Env>;
 

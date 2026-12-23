@@ -1,3 +1,6 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
 class FakeStatement {
   constructor(database, sql) {
     this.database = database;
@@ -20,14 +23,12 @@ class FakeDatabase {
   queryRows = [];
 
   prepare(sql) {
+    assert.match(sql.trim(), /^SELECT\b/i, "History access must be read-only");
     const statement = new FakeStatement(this, sql);
     this.statements.push(statement);
     return statement;
   }
 
-  async batch(statements) {
-    return statements.map(() => ({ success: true, results: [], meta: { changes: 1 } }));
-  }
 }
 
 Object.defineProperty(globalThis, "caches", {
@@ -35,44 +36,12 @@ Object.defineProperty(globalThis, "caches", {
   configurable: true,
 });
 
-const {
-  chinaDayStart,
-  deleteExpiredHistory,
-  historyResponse,
-  persistHistory,
-} = await import("../src/history.ts");
-
-const scheduledAt = Date.UTC(2026, 6, 29, 12, 34, 56);
-const dayMs = 24 * 60 * 60 * 1_000;
-const minuteTimestamp = Date.UTC(2026, 6, 29, 12, 34, 0);
-const chinaMidnight = Date.UTC(2026, 6, 28, 16, 0, 0);
-const quotes = [
-  { id: "jd_zs_accumulation", price: 880, sourceTime: scheduledAt - 1_000 },
-  { id: "london_gold", price: 4_000, sourceTime: scheduledAt - 2_000 },
-  { id: "shuibei_gold", price: 1_050, sourceTime: scheduledAt - 3_000 },
-  { id: "gold_recycle", price: 860, sourceTime: scheduledAt - 4_000 },
-];
-
-const writeDb = new FakeDatabase();
-const captured = await persistHistory(writeDb, quotes, scheduledAt);
-if (captured !== 4) throw new Error(`Expected four history writes, got ${captured}`);
-const bindings = writeDb.statements.map((statement) => statement.params);
-if (bindings[0][1] !== minuteTimestamp || bindings[1][1] !== minuteTimestamp) {
-  throw new Error("Minute quotes were not aligned to the scheduled minute");
-}
-if (bindings[2][1] !== chinaMidnight || bindings[3][1] !== chinaMidnight) {
-  throw new Error("Daily quotes were not aligned to China Standard Time midnight");
-}
-if (chinaDayStart(scheduledAt) !== chinaMidnight) throw new Error("China day calculation is incorrect");
-
-const cleanupDb = new FakeDatabase();
-const deleted = await deleteExpiredHistory(cleanupDb, scheduledAt);
-if (deleted !== 9 || cleanupDb.statements.length !== 9) {
-  throw new Error("Cleanup did not target all nine history quote IDs");
-}
-if (cleanupDb.statements.some((statement) => statement.params[1] !== scheduledAt - 7 * dayMs)) {
-  throw new Error("Cleanup cutoff is not seven days");
-}
+const { historyResponse } = await import("../src/history.ts");
+const { default: worker } = await import("../src/index.ts");
+const config = JSON.parse(await readFile(new URL("../wrangler.jsonc", import.meta.url), "utf8"));
+assert.deepEqual(config.triggers.crons, [], "Deployments must remove all Cron triggers");
+assert.equal(worker.scheduled, undefined, "Worker must not expose scheduled collection");
+const minuteTimestamp = Math.floor(Date.now() / 60_000) * 60_000;
 
 const readDb = new FakeDatabase();
 readDb.queryRows = [
@@ -99,4 +68,16 @@ const tooManyDaysResponse = await historyResponse(
 );
 if (tooManyDaysResponse.status !== 400) throw new Error("History longer than seven days should be rejected");
 
-console.log(JSON.stringify({ captured, deleted, historyPoints: payload.history.jd_zs_accumulation.length }));
+const emptyDb = new FakeDatabase();
+const emptyResponse = await worker.fetch(new Request("https://gold-api.test/v1/history?days=7"), { DB: emptyDb }, {});
+const emptyPayload = await emptyResponse.json();
+assert.equal(emptyResponse.status, 200);
+assert.equal(emptyPayload.success, true);
+assert.equal(Object.keys(emptyPayload.history).length, 9);
+assert.ok(Object.values(emptyPayload.history).every((points) => points.length === 0));
+assert.equal(readDb.statements.length, 1, "Invalid queries must not access D1");
+assert.deepEqual(readDb.statements[0].params.slice(0, 1), ["jd_zs_accumulation"]);
+const cutoff = readDb.statements[0].params[1];
+assert.ok(Math.abs(cutoff - (Date.now() - 7 * 24 * 60 * 60_000)) < 5_000);
+
+console.log(JSON.stringify({ scheduledCollection: false, historyReadOnly: true, historyPoints: payload.history.jd_zs_accumulation.length, emptyHistorySupported: true }));
