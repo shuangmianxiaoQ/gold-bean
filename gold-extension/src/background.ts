@@ -9,6 +9,8 @@ import {
   saveAlerts,
   STORAGE_KEYS,
 } from "./storage";
+import { chinaDayStart, DAY_MS, isFreshQuote, priceChange } from "./quoteMetrics";
+import { formatTime } from "./format";
 import { calculatePositions } from "./holdings";
 import type {
   GoldApiPayload,
@@ -27,8 +29,6 @@ const HISTORY_API_URL = "https://gold-api.pixidou.com/v1/history?days=7";
 const ALARM_NAME = "refresh-gold-quotes";
 const BACKGROUND_INTERVAL_MINUTES = 0.5;
 const REQUEST_TIMEOUT_MS = 20_000;
-const DAY_MS = 24 * 60 * 60 * 1_000;
-const CHINA_TIME_OFFSET_MS = 8 * 60 * 60 * 1_000;
 const HISTORY_RETENTION_MS = 7 * DAY_MS;
 const MINUTE_MS = 60 * 1_000;
 const DAILY_HISTORY_QUOTE_IDS = new Set([
@@ -63,7 +63,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     void applyRemoteSyncIfNewer();
     return;
   }
-  if (areaName === "local" && (changes[STORAGE_KEYS.settings] || changes[STORAGE_KEYS.snapshot])) {
+  if (areaName === "local" && changes[STORAGE_KEYS.settings]) {
     void updateBadge();
   }
 });
@@ -86,7 +86,14 @@ async function ensureAlarm(): Promise<void> {
   }
 }
 
-async function refreshQuotes(force = false): Promise<RefreshResult> {
+// Alarms and popup messages can arrive together. Only one request may update storage at a time.
+let inFlight: Promise<RefreshResult> | undefined;
+function refreshQuotes(force = false): Promise<RefreshResult> {
+  inFlight ??= fetchAndStoreQuotes(force).finally(() => { inFlight = undefined; });
+  return inFlight;
+}
+
+async function fetchAndStoreQuotes(force: boolean): Promise<RefreshResult> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
@@ -98,14 +105,22 @@ async function refreshQuotes(force = false): Promise<RefreshResult> {
     if (!response.ok) throw new Error(`行情接口返回 ${response.status}`);
 
     const payload = (await response.json()) as GoldApiPayload;
-    if (!payload.success || !Array.isArray(payload.quotes)) throw new Error("行情数据格式异常");
+    if (!payload.success || !Number.isFinite(payload.fetchedAt) || !Array.isArray(payload.quotes)) {
+      throw new Error("行情数据格式异常");
+    }
+    payload.quotes = payload.quotes.filter((quote) => Number.isFinite(quote?.price) && quote.price > 0);
+    if (!payload.quotes.length) throw new Error("暂无有效报价");
 
     const previousSnapshot = await getSnapshot();
-    const previousPrices = Object.fromEntries(
-      previousSnapshot?.quotes.map((quote) => [quote.id, quote.price]) ?? [],
-    );
+    if (previousSnapshot && payload.fetchedAt < previousSnapshot.fetchedAt) {
+      return { ok: true, snapshot: previousSnapshot };
+    }
+    const previousPrices = previousSnapshot?.fetchedAt === payload.fetchedAt
+      ? previousSnapshot.previousPrices
+      : Object.fromEntries(previousSnapshot?.quotes.map((quote) => [quote.id, quote.price]) ?? []);
     const snapshot: QuoteSnapshot = { ...payload, previousPrices };
-    const history = await updateHistory(payload.quotes, payload.fetchedAt);
+    const freshQuotes = payload.quotes.filter((quote) => isFreshQuote(quote, payload));
+    const history = await updateHistory(freshQuotes, payload.fetchedAt);
 
     await chrome.storage.local.set({
       [STORAGE_KEYS.snapshot]: snapshot,
@@ -113,7 +128,7 @@ async function refreshQuotes(force = false): Promise<RefreshResult> {
     });
 
     await updateBadge(snapshot);
-    await evaluateAlerts(payload.quotes);
+    await evaluateAlerts(freshQuotes);
     return { ok: true, snapshot };
   } catch (error) {
     await markBadgeStale(errorMessage(error));
@@ -133,7 +148,7 @@ async function updateHistory(quotes: Quote[], fetchedAt: number): Promise<QuoteH
       const time = historyBucketTime(quote.id, point.time);
       if (time >= cutoff) byTime.set(time, { ...point, time });
     }
-    const time = historyBucketTime(quote.id, fetchedAt);
+    const time = historyBucketTime(quote.id, quote.sourceTime ?? fetchedAt);
     byTime.set(time, { time, price: quote.price });
     history[quote.id] = [...byTime.values()].sort((a, b) => a.time - b.time);
   }
@@ -178,7 +193,7 @@ async function refreshHistoryFromServer(): Promise<void> {
 
 function historyBucketTime(quoteId: string, timestamp: number): number {
   if (DAILY_HISTORY_QUOTE_IDS.has(quoteId)) {
-    return Math.floor((timestamp + CHINA_TIME_OFFSET_MS) / DAY_MS) * DAY_MS - CHINA_TIME_OFFSET_MS;
+    return chinaDayStart(timestamp);
   }
   return Math.floor(timestamp / MINUTE_MS) * MINUTE_MS;
 }
@@ -268,15 +283,16 @@ async function updateBadge(snapshot?: QuoteSnapshot | null): Promise<void> {
     getSettings(),
   ]);
   const quote = currentSnapshot?.quotes.find((item) => item.id === settings.badgeQuoteId);
-  if (!quote) return markBadgeUnavailable();
+  if (!quote || !currentSnapshot) return markBadgeUnavailable();
+  if (!isFreshQuote(quote, currentSnapshot)) return markBadgeStale("暂无新报价");
 
   const previousPrice = currentSnapshot?.previousPrices[quote.id];
-  const direction = priceDirection(quote.price, previousPrice);
+  const { direction } = priceChange(quote, previousPrice);
   await Promise.all([
     chrome.action.setBadgeText({ text: formatBadgePrice(quote.price) }),
     chrome.action.setBadgeBackgroundColor({ color: badgeColor(direction) }),
     chrome.action.setTitle({
-      title: `${quote.name} ${formatPrice(quote.price)} ${quote.unit}\n更新于 ${formatTime(currentSnapshot?.fetchedAt)}`,
+      title: `${quote.name} ${formatPrice(quote.price)} ${quote.unit}\n更新于 ${formatTime(quote.sourceTime)}`,
     }),
   ]);
 }
@@ -284,6 +300,7 @@ async function updateBadge(snapshot?: QuoteSnapshot | null): Promise<void> {
 async function markBadgeUnavailable(): Promise<void> {
   await Promise.all([
     chrome.action.setBadgeText({ text: "--" }),
+    chrome.action.setTitle({ title: "暂无报价" }),
     chrome.action.setBadgeBackgroundColor({ color: "#555A60" }),
   ]);
 }
@@ -299,11 +316,6 @@ async function markBadgeStale(reason: string): Promise<void> {
   ]);
 }
 
-function priceDirection(current: number, previous?: number): PriceDirection {
-  if (previous === undefined || current === previous) return "flat";
-  return current > previous ? "up" : "down";
-}
-
 function badgeColor(direction: PriceDirection): string {
   if (direction === "up") return "#C84E57";
   if (direction === "down") return "#2F9567";
@@ -315,17 +327,7 @@ function formatBadgePrice(price: number): string {
 }
 
 function formatPrice(price: number): string {
-  return price >= 1_000 ? price.toFixed(2) : price.toFixed(2);
-}
-
-function formatTime(timestamp?: number): string {
-  if (!timestamp) return "未知";
-  return new Intl.DateTimeFormat("zh-CN", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(timestamp);
+  return price.toFixed(2);
 }
 
 function errorMessage(error: unknown): string {

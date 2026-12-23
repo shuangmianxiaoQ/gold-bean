@@ -7,11 +7,11 @@ import type {
 } from "./types.ts";
 import { DEFAULT_SETTINGS } from "./types.ts";
 
-export function createBackupDocument(data: PersonalData): BackupDocument {
+export function createBackupDocument(data: PersonalData, appVersion: string): BackupDocument {
   return {
     format: "gold-bean-backup",
     version: 1,
-    appVersion: "0.4.2",
+    appVersion,
     exportedAt: Date.now(),
     data,
   };
@@ -28,8 +28,7 @@ export function parseBackupDocument(text: string): BackupDocument {
     throw new Error("不是金豆行情备份文件，或版本暂不支持");
   }
   const data = value.data;
-  if (!isSettings(data.settings) || !Array.isArray(data.alerts) || !data.alerts.every(isAlert)
-    || !Array.isArray(data.transactions) || !data.transactions.every(isTransaction)) {
+  if (!isPersonalData(data)) {
     throw new Error("备份内容不完整或格式错误");
   }
   return {
@@ -43,6 +42,12 @@ export function parseBackupDocument(text: string): BackupDocument {
       transactions: data.transactions,
     },
   };
+}
+
+export function isPersonalData(data: unknown): data is PersonalData {
+  return isRecord(data) && isSettings(data.settings)
+    && Array.isArray(data.alerts) && data.alerts.every(isAlert)
+    && Array.isArray(data.transactions) && data.transactions.every(isTransaction);
 }
 
 function isSettings(value: unknown): value is ExtensionSettings {
@@ -76,8 +81,8 @@ function isTransaction(value: unknown): value is HoldingTransaction {
     && isFiniteNumber(value.createdAt);
 }
 
-function isRecord(value: unknown): value is Record<string, any> {
-  return typeof value === "object" && value !== null;
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function isFiniteNumber(value: unknown): value is number {

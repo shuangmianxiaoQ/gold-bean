@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { chinaDayStart, DAY_MS } from "./quoteMetrics";
 import type { HistoryPoint } from "./types";
 
 interface TrendChartProps {
@@ -18,7 +19,11 @@ const MINUTE_MS = 60_000;
 export function TrendChart({ points, period, currentPrice, dailySampling = false }: TrendChartProps) {
   const svgRef = useRef<SVGSVGElement>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const domain = useMemo(() => chartDomain(period), [period]);
+  const today = chinaDayStart(Date.now());
+  const domain = useMemo(() => ({
+    start: period === "day" ? today : today - 6 * DAY_MS,
+    end: today + DAY_MS,
+  }), [period, today]);
   const visiblePoints = useMemo(
     () => points.filter((point) => point.time >= domain.start && point.time < domain.end),
     [domain, points],
@@ -135,12 +140,6 @@ export function TrendChart({ points, period, currentPrice, dailySampling = false
   );
 }
 
-function chartDomain(period: TrendChartProps["period"]): { start: number; end: number } {
-  const today = startOfLocalDay(new Date());
-  const start = period === "day" ? today : addDays(today, -6);
-  return { start: start.getTime(), end: addDays(today, 1).getTime() };
-}
-
 function makeAxisLabels(period: TrendChartProps["period"], domain: { start: number; end: number }) {
   if (period === "day") {
     return [0, 6, 12, 18, 24].map((hour) => ({
@@ -150,25 +149,13 @@ function makeAxisLabels(period: TrendChartProps["period"], domain: { start: numb
     }));
   }
   return Array.from({ length: 7 }, (_, index) => {
-    const date = addDays(new Date(domain.start), index);
+    const date = new Date(domain.start + index * DAY_MS);
     return {
       time: date.getTime(),
       x: PADDING_X + (index / 7) * (WIDTH - PADDING_X * 2),
-      text: new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric" }).format(date),
+      text: new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", timeZone: "Asia/Shanghai" }).format(date),
     };
   });
-}
-
-function startOfLocalDay(date: Date): Date {
-  const value = new Date(date);
-  value.setHours(0, 0, 0, 0);
-  return value;
-}
-
-function addDays(date: Date, days: number): Date {
-  const value = new Date(date);
-  value.setDate(value.getDate() + days);
-  return value;
 }
 
 function formatPrice(value: number): string {
@@ -177,7 +164,7 @@ function formatPrice(value: number): string {
 
 function formatPointTime(timestamp: number, period: TrendChartProps["period"]): string {
   return new Intl.DateTimeFormat("zh-CN", period === "week"
-    ? { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }
-    : { hour: "2-digit", minute: "2-digit", hour12: false })
+    ? { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Shanghai" }
+    : { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Shanghai" })
     .format(timestamp);
 }

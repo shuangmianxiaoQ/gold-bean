@@ -1,3 +1,5 @@
+import { isPersonalData } from "./backup.ts";
+import { validateTransactions } from "./holdings.ts";
 import type {
   ExtensionSettings,
   HoldingTransaction,
@@ -38,6 +40,7 @@ interface SyncManifest {
   settings: ExtensionSettings;
   alertChunks: number;
   transactionChunks: number;
+  contentHash?: string; // Older v1 manifests only contain chunk counts.
 }
 
 let syncQueue: Promise<void> = Promise.resolve();
@@ -76,6 +79,7 @@ export async function getTransactions(): Promise<HoldingTransaction[]> {
 }
 
 export async function saveTransactions(transactions: HoldingTransaction[]): Promise<void> {
+  validateTransactions(transactions);
   await savePersonalField(STORAGE_KEYS.transactions, transactions);
 }
 
@@ -104,6 +108,7 @@ export async function restorePersonalData(data: PersonalData, mode: "merge" | "r
     alerts: mergeById(data.alerts, current.alerts),
     transactions: mergeById(data.transactions, current.transactions),
   };
+  validateTransactions(next.transactions);
   const updatedAt = Date.now();
   await chrome.storage.local.set({
     [STORAGE_KEYS.settings]: next.settings,
@@ -232,15 +237,15 @@ async function writeSyncData(data: PersonalData, updatedAt: number): Promise<voi
   const chunkValues: Record<string, unknown> = {};
   alertChunks.forEach((chunk, index) => { chunkValues[`${SYNC_KEYS.alertsPrefix}${index}`] = chunk; });
   transactionChunks.forEach((chunk, index) => { chunkValues[`${SYNC_KEYS.transactionsPrefix}${index}`] = chunk; });
-  if (Object.keys(chunkValues).length > 0) await chrome.storage.sync.set(chunkValues);
   const manifest: SyncManifest = {
     version: SYNC_SCHEMA_VERSION,
     updatedAt,
     settings: data.settings,
     alertChunks: alertChunks.length,
     transactionChunks: transactionChunks.length,
+    contentHash: await contentHash(data),
   };
-  await chrome.storage.sync.set({ [SYNC_KEYS.manifest]: manifest });
+  await chrome.storage.sync.set({ ...chunkValues, [SYNC_KEYS.manifest]: manifest });
   const staleKeys = [
     ...staleChunkKeys(SYNC_KEYS.alertsPrefix, alertChunks.length, previousManifest?.alertChunks ?? 0),
     ...staleChunkKeys(SYNC_KEYS.transactionsPrefix, transactionChunks.length, previousManifest?.transactionChunks ?? 0),
@@ -251,14 +256,36 @@ async function writeSyncData(data: PersonalData, updatedAt: number): Promise<voi
 
 async function readSyncData(manifest: SyncManifest): Promise<PersonalData> {
   if (manifest.version !== SYNC_SCHEMA_VERSION) throw new Error("同步数据版本暂不支持");
+  for (const count of [manifest.alertChunks, manifest.transactionChunks]) {
+    if (!Number.isSafeInteger(count) || count < 0 || count > 512) throw new Error("同步分片数量异常");
+  }
   const alertKeys = Array.from({ length: manifest.alertChunks }, (_, index) => `${SYNC_KEYS.alertsPrefix}${index}`);
   const transactionKeys = Array.from({ length: manifest.transactionChunks }, (_, index) => `${SYNC_KEYS.transactionsPrefix}${index}`);
   const result = await chrome.storage.sync.get([...alertKeys, ...transactionKeys]);
-  return {
-    settings: normalizeSettings(manifest.settings),
-    alerts: alertKeys.flatMap((key) => (result[key] as PriceAlert[] | undefined) ?? []),
-    transactions: transactionKeys.flatMap((key) => (result[key] as HoldingTransaction[] | undefined) ?? []),
+  // Chrome can deliver the manifest before all its chunks. Do not advance local
+  // updatedAt until the whole revision is present, so the next change retries it.
+  const incomplete = "同步数据尚未收齐，已保留本地记录";
+  if ([...alertKeys, ...transactionKeys].some((key) => !Array.isArray(result[key]) || !result[key].length)) {
+    throw new Error(incomplete);
+  }
+  const data = {
+    settings: manifest.settings,
+    alerts: alertKeys.flatMap((key) => result[key]),
+    transactions: transactionKeys.flatMap((key) => result[key]),
   };
+  if (!isPersonalData(data)) throw new Error("同步数据格式错误，已保留本地记录");
+  if (manifest.contentHash && await contentHash(data) !== manifest.contentHash) throw new Error(incomplete);
+  return { ...data, settings: normalizeSettings(data.settings) };
+}
+
+// Chrome storage can reorder object properties. Sort keys before comparing revisions.
+async function contentHash(data: PersonalData): Promise<string> {
+  const json = JSON.stringify(data, (_, value) => {
+    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
+    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+  });
+  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
+  return btoa(String.fromCharCode(...new Uint8Array(digest)));
 }
 
 const excludedBadgeQuoteIds = new Set([
@@ -276,6 +303,7 @@ function normalizeSettings(value?: Partial<ExtensionSettings>): ExtensionSetting
 }
 
 async function writeLocalPersonalData(data: PersonalData, updatedAt: number): Promise<void> {
+  validateTransactions(data.transactions);
   await chrome.storage.local.set({
     [STORAGE_KEYS.settings]: data.settings,
     [STORAGE_KEYS.alerts]: data.alerts,

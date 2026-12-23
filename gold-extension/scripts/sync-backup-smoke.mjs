@@ -1,3 +1,5 @@
+import assert from "node:assert/strict";
+import manifestJson from "../public/manifest.json" with { type: "json" };
 import { createBackupDocument, parseBackupDocument } from "../src/backup.ts";
 
 const localData = {
@@ -42,13 +44,36 @@ if (!manifest || manifest.transactionChunks < 2) throw new Error("Expected trans
 if (localData.personalSyncStatus?.state !== "synced") throw new Error("Expected a successful sync status");
 
 const personal = await getPersonalData();
-const backup = createBackupDocument(personal);
+const backup = createBackupDocument(personal, manifestJson.version);
+assert.equal(backup.appVersion, manifestJson.version);
 const parsed = parseBackupDocument(JSON.stringify(backup));
 if (parsed.data.transactions.length !== 80) throw new Error("Backup did not preserve transactions");
 
+// Deliver a new manifest before all chunks. Never replace 80 local records with a partial set.
+const chunk = syncData.goldBeanSyncTransactions1;
+delete syncData.goldBeanSyncTransactions1;
+syncData.goldBeanSyncManifest = { ...manifest, updatedAt: manifest.updatedAt + 1 };
+await applyRemoteSyncIfNewer();
+assert.equal(localData.personalSyncStatus.state, "error");
+assert.equal(localData.personalDataMeta.updatedAt, manifest.updatedAt);
+assert.equal(localData.holdingTransactions.length, 80);
+
+// A leftover chunk from another revision has the correct length but the wrong content.
+syncData.goldBeanSyncTransactions1 = chunk.map((item) => ({ ...item, price: 123 }));
+await applyRemoteSyncIfNewer();
+assert.equal(localData.personalSyncStatus.state, "error");
+assert.equal(localData.personalDataMeta.updatedAt, manifest.updatedAt);
+syncData.goldBeanSyncTransactions1 = chunk;
+await applyRemoteSyncIfNewer();
+assert.equal(localData.personalSyncStatus.state, "synced");
+assert.equal(localData.personalDataMeta.updatedAt, manifest.updatedAt + 1);
+assert.deepEqual(localData.holdingTransactions, personal.transactions);
+
+// Existing v1 installations did not include a content hash.
+const { contentHash, ...legacyManifest } = manifest;
 syncData.goldBeanSyncTransactions0 = [{ ...personal.transactions[0], price: 999 }];
 syncData.goldBeanSyncManifest = {
-  ...manifest,
+  ...legacyManifest,
   updatedAt: manifest.updatedAt + 10_000,
   transactionChunks: 1,
 };
