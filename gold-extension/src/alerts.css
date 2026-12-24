@@ -1,0 +1,139 @@
+.alert-tabs {
+  padding: 0 18px;
+}
+.alert-tabs .tabs {
+  justify-content: start;
+  gap: 22px;
+  height: 48px;
+}
+.alert-tabs .tabs button {
+  flex: 0 0 100px;
+  font-size: 17px;
+}
+.alert-tabs .tabs button:after {
+  width: 100%;
+}
+.alert-icon {
+  background: var(--tint);
+  color: var(--accent);
+  height: 40px;
+  width: 40px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+}
+.alert {
+  min-height: 106px;
+}
+.alert button {
+  flex: 1;
+  text-align: left;
+  justify-content: start;
+  gap: 12px;
+}
+.alert strong,
+.event strong {
+  font-size: 17px;
+}
+.alert button > span + span,
+.event > div {
+  display: grid;
+  gap: 3px;
+  flex: 1;
+}
+.alert button > span + span > span {
+  font-size: 17px;
+  font-weight: 600;
+}
+.quiet {
+  margin: 18px 0;
+  padding: 0 12px;
+}
+.quiet > button {
+  height: 49px;
+  width: 100%;
+}
+.quiet strong {
+  margin-right: auto;
+}
+.quiet > div {
+  padding-bottom: 12px;
+}
+.quiet p {
+  margin: 10px 0;
+}
+.date-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 14px 0 4px;
+  font-size: 15px;
+}
+.date-title b {
+  background: var(--tint);
+  padding: 3px 10px;
+  border-radius: 7px;
+}
+.event {
+  min-height: 75px;
+  gap: 13px;
+}
+.edit-alert select {
+  background: transparent;
+}
+.edit-alert .current {
+  height: 61px;
+  display: flex;
+  align-items: center;
+  padding: 0 14px;
+  gap: 9px;
+  overflow: hidden;
+}
+.current b {
+  font-size: 31px;
+  margin-left: 18px;
+}
+.edit-alert .wave::before {
+  width: 110px;
+  height: 60px;
+  opacity: 0.9;
+}
+.edit-alert h3 {
+  margin: 17px 0 12px;
+}
+.edit-alert .segments + .segments {
+  margin-top: 10px;
+}
+.edit-alert .radio {
+  justify-content: start;
+  min-height: 44px;
+  gap: 12px;
+}
+.big-input {
+  display: flex;
+  align-items: center;
+  min-height: 59px;
+  margin: 16px 0 7px;
+  gap: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+.big-input input[type="number"] {
+  flex: 1;
+  font-weight: 700;
+  font-size: 30px;
+  border: 0;
+  text-align: left;
+  appearance: textfield;
+}
+.big-input input::-webkit-inner-spin-button {
+  appearance: none;
+}
+.big-input:focus-within {
+  outline: 1px solid var(--accent);
+}
+.big-input input:focus-visible {
+  outline: 0;
+}

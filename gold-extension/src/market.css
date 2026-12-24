@@ -1,0 +1,227 @@
+.home {
+  padding-top: 11px;
+}
+.hero {
+  gap: 4px;
+  text-align: left;
+  min-height: 108px;
+  justify-content: space-between;
+  padding-bottom: 8px;
+}
+.hero > div:first-child {
+  min-width: 175px;
+}
+.price {
+  font-size: 46px;
+  line-height: 1.15;
+  font-weight: 750;
+  letter-spacing: -1.8px;
+  margin: 3px 0;
+}
+.change {
+  display: inline-flex;
+  gap: 8px;
+  align-items: baseline;
+  white-space: nowrap;
+  font-size: 18px;
+  font-weight: 700;
+}
+.change small {
+  font-size: 12px;
+}
+.hero .spark {
+  height: 86px;
+  margin-top: 14px;
+  flex: 1;
+}
+.spark {
+  width: 70px;
+  height: 29px;
+  flex-shrink: 1;
+  min-width: 24px;
+}
+.plot,
+.chart-empty {
+  position: relative;
+  min-height: 165px;
+  flex: 1 1 210px;
+  max-height: 247px;
+}
+canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.plot output {
+  pointer-events: none;
+  position: absolute;
+  left: 12%;
+  top: 40%;
+  background: var(--fg);
+  color: var(--bg);
+  font-size: 14px;
+  border-radius: 7px;
+  padding: 6px 10px;
+}
+.summary {
+  display: flex;
+  align-items: center;
+  background: var(--tint);
+  padding: 6px 6px 6px 15px;
+  border-radius: 9px;
+  margin: 6px -5px 6px;
+  min-height: 61px;
+}
+.summary > button:first-child {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  flex: 1;
+  gap: 5px;
+  text-align: left;
+  font-size: 15px;
+}
+.summary b {
+  display: block;
+  font-size: 21px;
+  line-height: 1.23;
+  letter-spacing: -0.5px;
+  overflow-wrap: anywhere;
+}
+.summary span + span {
+  padding-left: 13px;
+  border-left: 1px solid var(--line);
+}
+.summary button:last-child {
+  width: 24px;
+}
+.list-title {
+  height: 45px;
+  border-bottom: 1px solid var(--line);
+}
+.dense .quote-row {
+  height: 37px;
+}
+.quote-row {
+  height: 44px;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  justify-content: space-between;
+  gap: 6px;
+}
+.quote-row strong {
+  margin-right: auto;
+  text-align: left;
+  min-width: 88px;
+}
+.quote-row b {
+  font-size: 17px;
+  min-width: 80px;
+  text-align: right;
+}
+.quote-row .change {
+  font-size: 16px;
+  min-width: 72px;
+  justify-content: end;
+  gap: 3px;
+}
+.quote-row .change small {
+  font-size: 11px;
+}
+.retail {
+  height: 40px;
+  font-size: 17px;
+  font-weight: 650;
+}
+.detail {
+  padding-top: 6px;
+}
+.home .strong,
+.list-title h2 {
+  font-size: 20px;
+}
+.detail .price {
+  font-size: 42px;
+  margin: 0;
+}
+.detail .tabs {
+  height: 43px;
+}
+.detail .price small {
+  font-size: 18px;
+  letter-spacing: 0;
+  margin-left: 8px;
+}
+.detail .stats {
+  padding: 6px 0;
+  border-block: 1px solid var(--line);
+}
+.detail .options {
+  min-height: 47px;
+}
+.options label {
+  font-size: 16px;
+  cursor: pointer;
+}
+.samples {
+  padding: 12px 0;
+}
+.samples .line {
+  min-height: 38px;
+}
+.spread-top {
+  text-align: center;
+  padding: 11px 0 6px;
+}
+.spread-top .price {
+  font-size: 46px;
+  margin-top: 2px;
+}
+.spread .pair {
+  min-height: 44px;
+  padding: 0 10px;
+  font-size: 15px;
+  white-space: nowrap;
+}
+.spread .pair span {
+  text-align: center;
+}
+.benchmark {
+  height: 51px;
+}
+.benchmark select {
+  background: var(--tint);
+  font-weight: 600;
+}
+.spread-line {
+  display: grid;
+  grid-template-columns: 1.4fr 1fr 1fr;
+  text-align: right;
+  align-items: center;
+  min-height: 36px;
+  gap: 0;
+  width: 100%;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  font-size: 16px;
+}
+.spread-line span:first-child {
+  text-align: left;
+}
+.spread-line small {
+  font-size: 11px;
+}
+.spread button.spread-line {
+  font-weight: 600;
+}
+.spread-note {
+  min-height: 40px;
+  font-size: 14px;
+}
+.spread-note button {
+  flex-shrink: 0;
+}
+.spread p {
+  margin: 6px 0 5px;
+  justify-content: flex-start;
+}

@@ -16,6 +16,7 @@ worker-configuration.d.ts
 # Workspace-only files
 .agents/
 .codex/
+/gold-extension/design-qa.md
 upload/
 *.zip
 

@@ -1,0 +1,177 @@
+.settings h3 {
+  margin: 13px 0;
+}
+.settings .line {
+  justify-content: flex-start;
+  font-size: 16px;
+  gap: 10px;
+  min-height: 47px;
+}
+.settings .push,
+.settings .segments {
+  margin-left: auto;
+}
+.settings .segments {
+  width: 212px;
+  min-height: 35px;
+}
+.settings .segments button {
+  font-size: 14px;
+}
+.settings button.accent {
+  padding: 6px;
+}
+.settings .extra {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 0;
+}
+.settings .extra .segments {
+  width: 100%;
+}
+.themes {
+  display: flex;
+  gap: 15px;
+  margin: 0 0 5px;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 19px;
+}
+.theme-check {
+  position: absolute;
+  right: -4px;
+  top: -7px;
+  background: var(--bg);
+  border-radius: 50%;
+  color: var(--accent);
+}
+.themes button {
+  position: relative;
+  flex: 1;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 15px;
+}
+.mini-theme {
+  display: flex;
+  width: 100%;
+  height: 84px;
+  overflow: hidden;
+  border-radius: 9px;
+  border: 1px solid var(--line);
+  background: #fffaf6;
+  color: #231912;
+  --chart: #d58905;
+}
+.mini-theme > div {
+  display: flex;
+  width: 50%;
+  justify-content: center;
+  flex-direction: column;
+  font-size: 11px;
+  font-weight: 600;
+  align-items: center;
+  gap: 4px;
+}
+.mini-theme.dark,
+.mini-theme.system > div + div {
+  background: #12161e;
+  color: #fff;
+  --chart: #ffc255;
+}
+.mini-theme .spark {
+  width: 43px;
+}
+.themes [aria-pressed="true"] .mini-theme {
+  outline: 2px solid var(--accent);
+}
+.themes [aria-pressed="true"] {
+  font-weight: 700;
+  color: var(--accent);
+}
+.settings .version,
+.watch p,
+.converter p {
+  text-align: center;
+  padding: 11px 0;
+}
+.restore {
+  padding: 12px;
+}
+.restore p {
+  margin: 8px 0;
+}
+.watch .between,
+.watch > h3 {
+  padding: 15px 0 6px;
+}
+.watch .line {
+  font-weight: 600;
+  min-height: 43px;
+  justify-content: start;
+  gap: 15px;
+}
+.watch label {
+  gap: 15px;
+  cursor: pointer;
+}
+.watch .line button {
+  margin-left: auto;
+  cursor: grab;
+}
+.watch .tinted {
+  font-size: 12px;
+  padding: 3px 6px;
+}
+.converter {
+  padding-top: 15px;
+}
+.converter .big-input {
+  min-height: 49px;
+  padding: 3px 12px;
+}
+.converter .segments {
+  min-height: 35px;
+}
+.converter .line input {
+  width: 140px;
+  margin-left: auto;
+  border: none;
+}
+.converter h3,
+.converter > .between {
+  margin-top: 7px;
+}
+.converter .big-input {
+  margin: 8px 0;
+  font-weight: 600;
+}
+.converter .quick {
+  display: flex;
+  gap: 9px;
+}
+.quick button {
+  flex: 1;
+  padding: 6px 0;
+  border: 1px solid var(--line);
+}
+.converter .estimate {
+  margin: 11px 0 0;
+  padding: 8px 14px;
+  overflow: hidden;
+}
+.estimate b {
+  font-size: 30px;
+}
+.estimate::before {
+  width: 135px;
+}
+.converter .line {
+  min-height: 37px;
+}
+.converter .line b {
+  font-size: 18px;
+}
+.converter > small {
+  font-size: 12px;
+}

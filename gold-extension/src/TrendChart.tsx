@@ -1,170 +1,226 @@
-import { useMemo, useRef, useState } from "react";
-import { chinaDayStart, DAY_MS } from "./quoteMetrics";
-import type { HistoryPoint } from "./types";
+import { useEffect, useRef, useState } from "react";
+import type { HistoryPoint, HoldingTransaction } from "./types";
+import { amount, shortDate, shortTime } from "./format";
+import { DAY_MS, chinaDayStart } from "./quoteMetrics";
+import { MINUTE } from "./history";
 
-interface TrendChartProps {
-  points: HistoryPoint[];
-  period: "day" | "week";
-  currentPrice: number;
-  dailySampling?: boolean;
+export type Period = "hour" | "day" | "week" | "month";
+export function timeRange(period: Period, now: number) {
+  const day = chinaDayStart(now);
+  if (period === "hour") return [now - 60 * MINUTE, now];
+  if (period === "day") return [day, day + DAY_MS];
+  return [day - (period === "week" ? 6 : 29) * DAY_MS, now];
 }
 
-const WIDTH = 352;
-const HEIGHT = 154;
-const PADDING_X = 8;
-const PADDING_TOP = 18;
-const PADDING_BOTTOM = 25;
-const MINUTE_MS = 60_000;
+interface Guide {
+  label: string;
+  price: number;
+}
+interface Series {
+  points: HistoryPoint[];
+  comparison?: HistoryPoint[];
+  trades?: HoldingTransaction[];
+  guides?: Guide[];
+  range?: number[];
+  daily?: boolean;
+  mini?: boolean;
+  falling?: boolean;
+}
 
-export function TrendChart({ points, period, currentPrice, dailySampling = false }: TrendChartProps) {
-  const svgRef = useRef<SVGSVGElement>(null);
-  const [activeIndex, setActiveIndex] = useState<number | null>(null);
-  const today = chinaDayStart(Date.now());
-  const domain = useMemo(() => ({
-    start: period === "day" ? today : today - 6 * DAY_MS,
-    end: today + DAY_MS,
-  }), [period, today]);
-  const visiblePoints = useMemo(
-    () => points.filter((point) => point.time >= domain.start && point.time < domain.end),
-    [domain, points],
-  );
-
-  const chart = useMemo(() => {
-    if (visiblePoints.length < 2) return null;
-    const prices = visiblePoints.map((point) => point.price);
-    const rawMin = Math.min(...prices);
-    const rawMax = Math.max(...prices);
-    const span = rawMax - rawMin || Math.max(rawMax * 0.001, 0.1);
-    const min = rawMin - span * 0.14;
-    const max = rawMax + span * 0.14;
-    const innerWidth = WIDTH - PADDING_X * 2;
-    const innerHeight = HEIGHT - PADDING_TOP - PADDING_BOTTOM;
-    const coordinates = visiblePoints.map((point) => ({
-      x: PADDING_X + ((point.time - domain.start) / (domain.end - domain.start)) * innerWidth,
-      y: PADDING_TOP + ((max - point.price) / (max - min)) * innerHeight,
-      ...point,
-    }));
-    const maxGap = dailySampling ? 36 * 60 * MINUTE_MS : 10 * MINUTE_MS;
-    const segments = coordinates.reduce<typeof coordinates[]>((groups, point) => {
-      const current = groups.at(-1);
-      if (!current || point.time - current.at(-1)!.time > maxGap) groups.push([point]);
-      else current.push(point);
-      return groups;
-    }, []);
-    const drawableSegments = segments.filter((segment) => segment.length > 1);
-    const lines = drawableSegments.map((segment) => segment
-      .map((point, index) => `${index === 0 ? "M" : "L"}${point.x.toFixed(2)},${point.y.toFixed(2)}`)
-      .join(" "));
-    const areas = drawableSegments.map((segment, index) => {
-      const line = lines[index];
-      return `${line} L${segment.at(-1)!.x},${HEIGHT - PADDING_BOTTOM} L${segment[0].x},${HEIGHT - PADDING_BOTTOM} Z`;
-    });
-    return { coordinates, lines, areas, min: rawMin, max: rawMax };
-  }, [dailySampling, domain, visiblePoints]);
-
-  const axisLabels = useMemo(() => makeAxisLabels(period, domain), [domain, period]);
-
-  if (!chart) {
-    return (
-      <div className="chart-empty">
-        <div className="chart-empty-line" />
-        <strong>正在积累趋势数据</strong>
-        <span>{period === "day" ? "今日每分钟保存一个价格点" : "缺失时段会保持空白"}</span>
-        <span className="chart-current">当前 {formatPrice(currentPrice)}</span>
-      </div>
-    );
+// Canvas stays at device resolution. All coordinates and marks come from the sampled data.
+function paint(canvas: HTMLCanvasElement, series: Series) {
+  const { points, comparison, mini, daily, guides = [], trades = [] } = series;
+  const detailedSince = chinaDayStart(Date.now()) - 6 * DAY_MS;
+  const w = canvas.clientWidth,
+    h = canvas.clientHeight;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = w * scale;
+  canvas.height = h * scale;
+  const ctx = canvas.getContext("2d")!;
+  ctx.scale(scale, scale);
+  const palette = getComputedStyle(canvas);
+  const token = (key: string) => palette.getPropertyValue("--" + key).trim();
+  const gold = token(series.falling && mini ? "down" : "chart");
+  const muted = token("muted");
+  const left = mini ? 1 : 42,
+    right = mini ? w - 3 : w - 10,
+    top = mini ? 5 : 16,
+    bottom = mini ? h - 1 : h - 29;
+  const [start, end] = series.range ?? [points[0].time, points.at(-1)!.time];
+  const x = (t: number) => left + ((t - start) / (end - start || 1)) * (right - left);
+  const prices = [...points, ...(comparison ?? []), ...guides, ...trades].map((p) => p.price);
+  let low = Math.min(...prices),
+    high = Math.max(...prices);
+  const pad = (high - low || Math.max(high * 0.001, 0.1)) * (mini ? 0.05 : 0.13);
+  low -= pad;
+  high += pad;
+  const y = (p: number) => bottom - ((p - low) / (high - low)) * (bottom - top);
+  ctx.font = "12px Segoe UI, Microsoft YaHei, sans-serif";
+  ctx.textBaseline = "middle";
+  function rule(py: number, color: string) {
+    ctx.beginPath();
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1;
+    ctx.moveTo(left, py);
+    ctx.lineTo(right, py);
+    ctx.stroke();
   }
-
-  const activePoint = activeIndex === null ? null : chart.coordinates[activeIndex];
-
-  function handlePointerMove(event: React.PointerEvent<SVGSVGElement>) {
-    const rect = svgRef.current?.getBoundingClientRect();
-    if (!rect || !chart) return;
-    const x = ((event.clientX - rect.left) / rect.width) * WIDTH;
-    let nearestIndex = 0;
-    let nearestDistance = Number.POSITIVE_INFINITY;
-    chart.coordinates.forEach((point, index) => {
-      const distance = Math.abs(point.x - x);
-      if (distance < nearestDistance) {
-        nearestDistance = distance;
-        nearestIndex = index;
+  if (!mini) {
+    ctx.fillStyle = muted;
+    for (let i = 0; i < 4; i++) {
+      const ratio = i / 3;
+      const price = low + (high - low) * ratio;
+      const py = y(price);
+      rule(py, token("line"));
+      ctx.fillText(price.toFixed(high - low >= 10 ? 0 : 2), 0, py, left - 4);
+      const t = start + (end - start) * ratio;
+      const label =
+        end - start > DAY_MS ? shortDate(t) : i === 3 && end - start === DAY_MS ? "24:00" : shortTime(t);
+      ctx.fillText(label, Math.min(w - 34, x(t) - 16), h - 10);
+    }
+  }
+  function drawLine(data: HistoryPoint[], ink: string, fill: boolean) {
+    const stroke = new Path2D();
+    let begin = 0;
+    function close(last: number) {
+      if (last === begin) {
+        ctx.fillStyle = ink;
+        ctx.beginPath();
+        ctx.arc(x(data[last].time), y(data[last].price), 2, 0, 2 * Math.PI);
+        ctx.fill();
+      } else if (fill) {
+        const area = new Path2D();
+        area.moveTo(x(data[begin].time), bottom);
+        for (let j = begin; j <= last; j++) area.lineTo(x(data[j].time), y(data[j].price));
+        area.lineTo(x(data[last].time), bottom);
+        const fade = ctx.createLinearGradient(0, top, 0, bottom);
+        fade.addColorStop(0, ink + "4d");
+        fade.addColorStop(1, ink + "00");
+        ctx.fillStyle = fade;
+        ctx.fill(area);
       }
+    }
+    data.forEach((point, i) => {
+      const gap = daily ? 1.5 * DAY_MS : (point.time < detailedSince ? 31 : 10) * MINUTE;
+      if (!i || point.time - data[i - 1].time > gap) {
+        if (i) close(i - 1);
+        begin = i;
+        stroke.moveTo(x(point.time), y(point.price));
+      } else stroke.lineTo(x(point.time), y(point.price));
     });
-    setActiveIndex(nearestIndex);
+    if (data.length) close(data.length - 1);
+    ctx.strokeStyle = ink;
+    ctx.lineJoin = "round";
+    ctx.lineWidth = mini ? 1.65 : 2;
+    ctx.stroke(stroke);
   }
+  drawLine(points, gold, true);
+  if (comparison) drawLine(comparison, token("blue"), false);
+  const last = points.at(-1)!;
+  if (mini) {
+    if (w > 100) {
+      ctx.fillStyle = gold;
+      ctx.beginPath();
+      ctx.arc(x(last.time), y(last.price), 3.5, 0, 2 * Math.PI);
+      ctx.fill();
+    }
+    return;
+  }
+  const guideLabels: number[] = [];
+  for (const guide of guides) {
+    const py = y(guide.price);
+    const cost = guide.label === "成本";
+    const ink = cost ? muted : token("accent");
+    ctx.setLineDash([5, 3]);
+    rule(py, ink);
+    ctx.setLineDash([]);
+    if (!cost && guideLabels.some((y) => Math.abs(y - py) < 15)) continue;
+    if (!cost) guideLabels.push(py);
+    const text = guide.label + " " + amount(guide.price);
+    ctx.fillStyle = ink;
+    ctx.fillText(text, cost ? right - ctx.measureText(text).width : left + 4, py - 11);
+  }
+  const markers: { x: number; y: number }[] = [];
+  for (const t of trades) {
+    const buy = t.type === "buy",
+      px = x(t.createdAt),
+      py = y(t.price);
+    ctx.fillStyle = token(buy ? "up" : "down");
+    ctx.beginPath();
+    ctx.arc(px, py, 4, 0, 2 * Math.PI);
+    ctx.fill();
+    const cy = Math.min(bottom, Math.max(12, py + (buy ? 17 : -17)));
+    if (markers.some((mark) => Math.abs(mark.x - px) < 23 && Math.abs(mark.y - cy) < 20)) continue;
+    markers.push({ x: px, y: cy });
+    ctx.beginPath();
+    ctx.roundRect(px - 11, cy - 9, 22, 18, 7);
+    ctx.fill();
+    ctx.fillStyle = "#fff";
+    ctx.fillText(buy ? "买" : "卖", px - 6, cy);
+  }
+  ctx.fillStyle = gold;
+  const px = x(last.time),
+    py = y(last.price);
+  ctx.beginPath();
+  ctx.arc(px, py, 4, 0, 2 * Math.PI);
+  ctx.fill();
+  const text = amount(last.price);
+  const width = ctx.measureText(text).width + 10;
+  const lx = Math.min(w - width, px + 3);
+  const above = Math.max(0, py - 26);
+  const overlapsTrade = markers.some(
+    (mark) => mark.x >= lx - 11 && mark.x <= lx + width + 11 && Math.abs(mark.y - above - 10) < 20,
+  );
+  const ly = overlapsTrade && py + 27 < bottom ? py + 7 : above;
+  ctx.fillStyle = token("accent");
+  ctx.beginPath();
+  ctx.roundRect(lx, ly, width, 19, 4);
+  ctx.fill();
+  ctx.fillStyle = token("onAccent");
+  ctx.fillText(text, lx + 5, ly + 10);
+}
 
+export function TrendChart(props: Series) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const [active, setActive] = useState<HistoryPoint>();
+  const { points, range, mini } = props;
+  useEffect(() => {
+    const canvas = ref.current;
+    if (!canvas || !points.length) return;
+    const render = () => paint(canvas, props);
+    const observer = new ResizeObserver(render);
+    observer.observe(canvas);
+    render();
+    return () => observer.disconnect();
+  }, [props, points]);
+  if (points.length < 2 && mini) return <span className="blank-chart" />;
+  if (!points.length) return <div className="chart-empty">暂无采样记录，打开浏览器后逐步积累</div>;
   return (
-    <div className="chart-wrap">
-      <div className="chart-scale chart-scale-top">{formatPrice(chart.max)}</div>
-      <div className="chart-scale chart-scale-bottom">{formatPrice(chart.min)}</div>
-      {activePoint && (
-        <div className="chart-tooltip" style={{ left: `${(activePoint.x / WIDTH) * 100}%` }}>
-          <strong>{formatPrice(activePoint.price)}</strong>
-          <span>{formatPointTime(activePoint.time, period)}</span>
-        </div>
-      )}
-      <svg
-        ref={svgRef}
-        className="trend-chart"
-        viewBox={`0 0 ${WIDTH} ${HEIGHT}`}
+    <div className={mini ? "spark" : "plot"}>
+      <canvas
+        ref={ref}
         role="img"
-        aria-label="价格趋势图"
-        onPointerMove={handlePointerMove}
-        onPointerLeave={() => setActiveIndex(null)}
-      >
-        <defs>
-          <linearGradient id="chartFill" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#D8A84E" stopOpacity="0.3" />
-            <stop offset="100%" stopColor="#D8A84E" stopOpacity="0" />
-          </linearGradient>
-        </defs>
-        <line x1="8" y1="74" x2="344" y2="74" className="chart-grid" />
-        {axisLabels.map((label) => (
-          <line key={label.time} x1={label.x} y1={PADDING_TOP} x2={label.x} y2={HEIGHT - PADDING_BOTTOM} className="chart-grid vertical" />
-        ))}
-        {chart.areas.map((area, index) => <path key={`area-${index}`} d={area} fill="url(#chartFill)" />)}
-        {chart.lines.map((line, index) => <path key={`line-${index}`} d={line} className="chart-line" />)}
-        {activePoint && (
-          <>
-            <line x1={activePoint.x} y1="10" x2={activePoint.x} y2={HEIGHT - 12} className="chart-cursor" />
-            <circle cx={activePoint.x} cy={activePoint.y} r="4" className="chart-dot" />
-          </>
-        )}
-      </svg>
-      <div className={`chart-axis ${period}`}>
-        {axisLabels.map((label) => (
-          <span key={label.time} style={{ left: `${(label.x / WIDTH) * 100}%` }}>{label.text}</span>
-        ))}
-      </div>
+        aria-label="价格走势"
+        onPointerLeave={() => setActive(undefined)}
+        onPointerMove={(event) => {
+          if (!range || mini) return;
+          const bounds = event.currentTarget.getBoundingClientRect();
+          const time =
+            range[0] + ((event.clientX - bounds.left - 42) / (bounds.width - 52)) * (range[1] - range[0]);
+          const nearest = points.reduce((a, b) =>
+            Math.abs(a.time - time) < Math.abs(b.time - time) ? a : b,
+          );
+          // Keep narrow clusters reachable without implying a quote in the middle of a long gap.
+          const tolerance = (8 * (range[1] - range[0])) / (bounds.width - 52);
+          setActive(Math.abs(nearest.time - time) <= Math.max(tolerance, MINUTE) ? nearest : undefined);
+        }}
+      />
+      {points.length === 1 && !active && <output>仅有一个采样点</output>}
+      {active && (
+        <output>
+          {shortDate(active.time)} {shortTime(active.time)}　{amount(active.price)}
+        </output>
+      )}
     </div>
   );
-}
-
-function makeAxisLabels(period: TrendChartProps["period"], domain: { start: number; end: number }) {
-  if (period === "day") {
-    return [0, 6, 12, 18, 24].map((hour) => ({
-      time: domain.start + hour * 60 * MINUTE_MS,
-      x: PADDING_X + (hour / 24) * (WIDTH - PADDING_X * 2),
-      text: `${String(hour).padStart(2, "0")}:00`,
-    }));
-  }
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(domain.start + index * DAY_MS);
-    return {
-      time: date.getTime(),
-      x: PADDING_X + (index / 7) * (WIDTH - PADDING_X * 2),
-      text: new Intl.DateTimeFormat("zh-CN", { month: "numeric", day: "numeric", timeZone: "Asia/Shanghai" }).format(date),
-    };
-  });
-}
-
-function formatPrice(value: number): string {
-  return value >= 1_000 ? value.toFixed(1) : value.toFixed(2);
-}
-
-function formatPointTime(timestamp: number, period: TrendChartProps["period"]): string {
-  return new Intl.DateTimeFormat("zh-CN", period === "week"
-    ? { month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Shanghai" }
-    : { hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Shanghai" })
-    .format(timestamp);
 }

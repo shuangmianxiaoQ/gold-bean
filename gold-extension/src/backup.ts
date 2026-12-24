@@ -24,7 +24,12 @@ export function parseBackupDocument(text: string): BackupDocument {
   } catch {
     throw new Error("文件不是有效的 JSON 备份");
   }
-  if (!isRecord(value) || value.format !== "gold-bean-backup" || value.version !== 1 || !isRecord(value.data)) {
+  if (
+    !isRecord(value) ||
+    value.format !== "gold-bean-backup" ||
+    value.version !== 1 ||
+    !isRecord(value.data)
+  ) {
     throw new Error("不是金豆行情备份文件，或版本暂不支持");
   }
   const data = value.data;
@@ -45,40 +50,83 @@ export function parseBackupDocument(text: string): BackupDocument {
 }
 
 export function isPersonalData(data: unknown): data is PersonalData {
-  return isRecord(data) && isSettings(data.settings)
-    && Array.isArray(data.alerts) && data.alerts.every(isAlert)
-    && Array.isArray(data.transactions) && data.transactions.every(isTransaction);
+  return (
+    isRecord(data) &&
+    isSettings(data.settings) &&
+    Array.isArray(data.alerts) &&
+    data.alerts.every(isAlert) &&
+    Array.isArray(data.transactions) &&
+    data.transactions.every(isTransaction)
+  );
+}
+
+function isOneOf(value: unknown, choices: string[]) {
+  return typeof value === "string" && choices.includes(value);
 }
 
 function isSettings(value: unknown): value is ExtensionSettings {
-  return isRecord(value)
-    && (value.refreshInterval === 10 || value.refreshInterval === 30 || value.refreshInterval === 60)
-    && typeof value.badgeQuoteId === "string"
-    && Array.isArray(value.hiddenQuoteIds)
-    && value.hiddenQuoteIds.every((item) => typeof item === "string");
+  return (
+    isRecord(value) &&
+    (value.refreshInterval === 10 || value.refreshInterval === 30 || value.refreshInterval === 60) &&
+    typeof value.badgeQuoteId === "string" &&
+    (value.theme === undefined || isOneOf(value.theme, ["system", "light", "dark"])) &&
+    (value.badgeMode === undefined || isOneOf(value.badgeMode, ["price", "change", "return"])) &&
+    (value.privacy === undefined || typeof value.privacy === "boolean") &&
+    (value.watchOrder === undefined ||
+      (Array.isArray(value.watchOrder) && value.watchOrder.every((item) => typeof item === "string"))) &&
+    (value.quiet === undefined ||
+      (isRecord(value.quiet) &&
+        typeof value.quiet.enabled === "boolean" &&
+        validTime(value.quiet.start) &&
+        validTime(value.quiet.end))) &&
+    Array.isArray(value.hiddenQuoteIds) &&
+    value.hiddenQuoteIds.every((item) => typeof item === "string")
+  );
+}
+
+function validTime(value: unknown) {
+  return typeof value === "string" && /^([01]\d|2[0-3]):[0-5]\d$/.test(value);
+}
+
+// Date inputs and trade grouping require a four-digit year in Beijing time.
+function validTimestamp(value: unknown) {
+  return isFiniteNumber(value) && value > 0 && value < Date.UTC(10000, 0, 1, -8);
 }
 
 function isAlert(value: unknown): value is PriceAlert {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.quoteId === "string"
-    && typeof value.quoteName === "string"
-    && (value.direction === "above" || value.direction === "below")
-    && isFiniteNumber(value.threshold)
-    && typeof value.enabled === "boolean"
-    && typeof value.conditionMet === "boolean"
-    && isFiniteNumber(value.createdAt);
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.quoteId === "string" &&
+    typeof value.quoteName === "string" &&
+    (value.direction === "above" || value.direction === "below") &&
+    isFiniteNumber(value.threshold) &&
+    (value.kind === undefined || isOneOf(value.kind, ["price", "costPercent", "movement"])) &&
+    (value.intent === undefined || isOneOf(value.intent, ["buy", "takeProfit", "costChange", "movement"])) &&
+    (value.notifyMode === undefined || isOneOf(value.notifyMode, ["once", "cross"])) &&
+    (value.completed === undefined || typeof value.completed === "boolean") &&
+    (value.kind === "costPercent" || value.threshold > 0) &&
+    typeof value.enabled === "boolean" &&
+    typeof value.conditionMet === "boolean" &&
+    validTimestamp(value.createdAt)
+  );
 }
 
 function isTransaction(value: unknown): value is HoldingTransaction {
-  return isRecord(value)
-    && typeof value.id === "string"
-    && typeof value.quoteId === "string"
-    && typeof value.quoteName === "string"
-    && (value.type === "buy" || value.type === "sell")
-    && isFiniteNumber(value.grams) && value.grams > 0
-    && isFiniteNumber(value.price) && value.price > 0
-    && isFiniteNumber(value.createdAt);
+  return (
+    isRecord(value) &&
+    typeof value.id === "string" &&
+    typeof value.quoteId === "string" &&
+    typeof value.quoteName === "string" &&
+    (value.valuationQuoteId === undefined || typeof value.valuationQuoteId === "string") &&
+    (value.type === "buy" || value.type === "sell") &&
+    (value.fee === undefined || (isFiniteNumber(value.fee) && value.fee >= 0)) &&
+    isFiniteNumber(value.grams) &&
+    value.grams > 0 &&
+    isFiniteNumber(value.price) &&
+    value.price > 0 &&
+    validTimestamp(value.createdAt)
+  );
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

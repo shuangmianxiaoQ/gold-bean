@@ -12,6 +12,7 @@ import type {
 import { DEFAULT_SETTINGS } from "./types.ts";
 
 export const STORAGE_KEYS = {
+  events: "alertEvents",
   snapshot: "quoteSnapshot",
   history: "quoteHistory",
   settings: "extensionSettings",
@@ -103,11 +104,14 @@ export async function getSyncStatus(): Promise<SyncStatus> {
 
 export async function restorePersonalData(data: PersonalData, mode: "merge" | "replace"): Promise<void> {
   const current = await getPersonalData();
-  const next = mode === "replace" ? data : {
-    settings: current.settings,
-    alerts: mergeById(data.alerts, current.alerts),
-    transactions: mergeById(data.transactions, current.transactions),
-  };
+  const next =
+    mode === "replace"
+      ? data
+      : {
+          settings: current.settings,
+          alerts: mergeById(data.alerts, current.alerts),
+          transactions: mergeById(data.transactions, current.transactions),
+        };
   validateTransactions(next.transactions);
   const updatedAt = Date.now();
   await chrome.storage.local.set({
@@ -221,7 +225,8 @@ async function pushPersonalDataToSync(): Promise<void> {
         getPersonalData(),
         chrome.storage.local.get(STORAGE_KEYS.personalMeta),
       ]);
-      const updatedAt = (state[STORAGE_KEYS.personalMeta] as PersonalMeta | undefined)?.updatedAt ?? Date.now();
+      const updatedAt =
+        (state[STORAGE_KEYS.personalMeta] as PersonalMeta | undefined)?.updatedAt ?? Date.now();
       await writeSyncData(data, updatedAt);
     } catch (error) {
       await setSyncStatus({ state: "error", error: errorMessage(error) });
@@ -235,8 +240,12 @@ async function writeSyncData(data: PersonalData, updatedAt: number): Promise<voi
   const previous = await chrome.storage.sync.get(SYNC_KEYS.manifest);
   const previousManifest = previous[SYNC_KEYS.manifest] as SyncManifest | undefined;
   const chunkValues: Record<string, unknown> = {};
-  alertChunks.forEach((chunk, index) => { chunkValues[`${SYNC_KEYS.alertsPrefix}${index}`] = chunk; });
-  transactionChunks.forEach((chunk, index) => { chunkValues[`${SYNC_KEYS.transactionsPrefix}${index}`] = chunk; });
+  alertChunks.forEach((chunk, index) => {
+    chunkValues[`${SYNC_KEYS.alertsPrefix}${index}`] = chunk;
+  });
+  transactionChunks.forEach((chunk, index) => {
+    chunkValues[`${SYNC_KEYS.transactionsPrefix}${index}`] = chunk;
+  });
   const manifest: SyncManifest = {
     version: SYNC_SCHEMA_VERSION,
     updatedAt,
@@ -248,7 +257,11 @@ async function writeSyncData(data: PersonalData, updatedAt: number): Promise<voi
   await chrome.storage.sync.set({ ...chunkValues, [SYNC_KEYS.manifest]: manifest });
   const staleKeys = [
     ...staleChunkKeys(SYNC_KEYS.alertsPrefix, alertChunks.length, previousManifest?.alertChunks ?? 0),
-    ...staleChunkKeys(SYNC_KEYS.transactionsPrefix, transactionChunks.length, previousManifest?.transactionChunks ?? 0),
+    ...staleChunkKeys(
+      SYNC_KEYS.transactionsPrefix,
+      transactionChunks.length,
+      previousManifest?.transactionChunks ?? 0,
+    ),
   ];
   if (staleKeys.length > 0) await chrome.storage.sync.remove(staleKeys);
   await setSyncStatus({ state: "synced", lastSyncedAt: updatedAt });
@@ -259,8 +272,14 @@ async function readSyncData(manifest: SyncManifest): Promise<PersonalData> {
   for (const count of [manifest.alertChunks, manifest.transactionChunks]) {
     if (!Number.isSafeInteger(count) || count < 0 || count > 512) throw new Error("同步分片数量异常");
   }
-  const alertKeys = Array.from({ length: manifest.alertChunks }, (_, index) => `${SYNC_KEYS.alertsPrefix}${index}`);
-  const transactionKeys = Array.from({ length: manifest.transactionChunks }, (_, index) => `${SYNC_KEYS.transactionsPrefix}${index}`);
+  const alertKeys = Array.from(
+    { length: manifest.alertChunks },
+    (_, index) => `${SYNC_KEYS.alertsPrefix}${index}`,
+  );
+  const transactionKeys = Array.from(
+    { length: manifest.transactionChunks },
+    (_, index) => `${SYNC_KEYS.transactionsPrefix}${index}`,
+  );
   const result = await chrome.storage.sync.get([...alertKeys, ...transactionKeys]);
   // Chrome can deliver the manifest before all its chunks. Do not advance local
   // updatedAt until the whole revision is present, so the next change retries it.
@@ -274,7 +293,7 @@ async function readSyncData(manifest: SyncManifest): Promise<PersonalData> {
     transactions: transactionKeys.flatMap((key) => result[key]),
   };
   if (!isPersonalData(data)) throw new Error("同步数据格式错误，已保留本地记录");
-  if (manifest.contentHash && await contentHash(data) !== manifest.contentHash) throw new Error(incomplete);
+  if (manifest.contentHash && (await contentHash(data)) !== manifest.contentHash) throw new Error(incomplete);
   return { ...data, settings: normalizeSettings(data.settings) };
 }
 
@@ -282,7 +301,11 @@ async function readSyncData(manifest: SyncManifest): Promise<PersonalData> {
 async function contentHash(data: PersonalData): Promise<string> {
   const json = JSON.stringify(data, (_, value) => {
     if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    return Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]]));
+    return Object.fromEntries(
+      Object.keys(value)
+        .sort()
+        .map((key) => [key, value[key]]),
+    );
   });
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(json));
   return btoa(String.fromCharCode(...new Uint8Array(digest)));
@@ -339,7 +362,10 @@ function chunkItems<T>(items: T[]): T[][] {
 }
 
 function staleChunkKeys(prefix: string, nextCount: number, previousCount: number): string[] {
-  return Array.from({ length: Math.max(0, previousCount - nextCount) }, (_, index) => `${prefix}${nextCount + index}`);
+  return Array.from(
+    { length: Math.max(0, previousCount - nextCount) },
+    (_, index) => `${prefix}${nextCount + index}`,
+  );
 }
 
 function mergeById<T extends { id: string }>(imported: T[], current: T[]): T[] {
@@ -349,9 +375,11 @@ function mergeById<T extends { id: string }>(imported: T[], current: T[]): T[] {
 }
 
 function hasMeaningfulData(data: PersonalData): boolean {
-  return data.alerts.length > 0
-    || data.transactions.length > 0
-    || JSON.stringify(data.settings) !== JSON.stringify(DEFAULT_SETTINGS);
+  return (
+    data.alerts.length > 0 ||
+    data.transactions.length > 0 ||
+    JSON.stringify(data.settings) !== JSON.stringify(DEFAULT_SETTINGS)
+  );
 }
 
 function byteLength(value: unknown): number {

@@ -1,194 +1,387 @@
-import { IconChevronRight, IconClock, IconPlus, IconReceipt, IconTrash } from "@tabler/icons-react";
 import { useState } from "react";
-import { positiveNumber, signed } from "./format";
-import { validateTransactions, valueHoldings } from "./holdings";
-import { SubHeader } from "./SubHeader";
-import type { HoldingPosition, HoldingTransaction, Quote } from "./types";
+import {
+  IconAdjustmentsHorizontal,
+  IconCalendarMonth,
+  IconChevronDown,
+  IconChevronRight,
+  IconPlus,
+} from "@tabler/icons-react";
+import { ALIPAY, PRODUCTS, labels, valuationId } from "./catalog";
+import { amount, color, dateInput, grams, message, shortDate, shortTime, signed } from "./format";
+import { saveTransactions } from "./storage";
+import type { HoldingTransaction, TransactionType } from "./types";
+import type { ViewProps } from "./useGold";
+import { Brand, Empty, Eye, Header, LinkRow, Segments } from "./ui";
+import "./portfolio.css";
 
-const HOLDING_PRODUCTS = [
-  { id: "jd_zs_accumulation", name: "京东金融浙商积存金", valuationQuoteId: "jd_zs_accumulation" },
-  { id: "jd_ms_accumulation", name: "京东金融民生积存金", valuationQuoteId: "jd_ms_accumulation" },
-  { id: "alipay_accumulation", name: "支付宝积存金", valuationQuoteId: "au9999", referenceLabel: "按 Au99.99 参考估值" },
-] as const;
-
-export function HoldingsView({ quotes, positions, transactions, onBack, onOpenDetail, onChangeTransactions }: {
-  quotes: Quote[];
-  positions: HoldingPosition[];
-  transactions: HoldingTransaction[];
-  onBack: () => void;
-  onOpenDetail: (quoteId: string) => void;
-  onChangeTransactions: (transactions: HoldingTransaction[]) => Promise<void>;
-}) {
-  const defaultProduct = HOLDING_PRODUCTS[0];
-  const [showForm, setShowForm] = useState(transactions.length === 0);
-  const [productId, setProductId] = useState<string>(defaultProduct.id);
-  const [type, setType] = useState<"buy" | "sell">("buy");
-  const [grams, setGrams] = useState("");
-  const [price, setPrice] = useState(quotes.find((quote) => quote.id === defaultProduct.valuationQuoteId)?.price.toFixed(2) ?? "");
-  const [formError, setFormError] = useState<string | null>(null);
-  const [deleteError, setDeleteError] = useState<string | null>(null);
-  const selectedProduct = HOLDING_PRODUCTS.find((product) => product.id === productId) ?? defaultProduct;
-  const selectedPosition = positions.find((position) => position.quoteId === productId);
-
-  const totals = valueHoldings(positions, quotes);
-
-  async function deleteTransaction(transaction: HoldingTransaction) {
-    const next = transactions.filter((item) => item.id !== transaction.id);
-    try {
-      validateTransactions(next);
-      if (!window.confirm(`确认删除这笔${transaction.quoteName}的${transaction.type === "buy" ? "买入" : "卖出"}记录？`)) return;
-      await onChangeTransactions(next);
-      setDeleteError(null);
-    } catch (error) {
-      setDeleteError(error instanceof Error ? error.message : "无法删除交易记录");
-    }
+function EntryButton({ model }: ViewProps) {
+  return (
+    <button className="outline" onClick={() => model.go("trade")}>
+      <IconPlus size={18} />
+      记一笔
+    </button>
+  );
+}
+export function HoldingsView({ model }: ViewProps) {
+  const { book, settings } = model;
+  const hidden = settings.privacy;
+  function metric(label: string, value?: number) {
+    return (
+      <span>
+        {label}
+        <b className={hidden ? "" : color(value)}>{hidden ? "••••" : signed(value)}</b>
+      </span>
+    );
   }
-
-  function changeProduct(nextProductId: string) {
-    setProductId(nextProductId);
-    const product = HOLDING_PRODUCTS.find((item) => item.id === nextProductId);
-    const quote = quotes.find((item) => item.id === product?.valuationQuoteId);
-    setPrice(quote?.price.toFixed(2) ?? "");
-    setFormError(null);
-  }
-
-  async function addTransaction() {
-    const numericGrams = positiveNumber(grams);
-    const numericPrice = positiveNumber(price);
-    if (!numericGrams || !numericPrice) {
-      setFormError("请输入有效的克数和成交价");
-      return;
-    }
-    if (type === "sell" && numericGrams > (selectedPosition?.grams ?? 0) + 0.000001) {
-      setFormError(`最多可卖出 ${(selectedPosition?.grams ?? 0).toFixed(4)} 克`);
-      return;
-    }
-    const next = [...transactions, {
-      id: crypto.randomUUID(),
-      quoteId: selectedProduct.id,
-      quoteName: selectedProduct.name,
-      valuationQuoteId: selectedProduct.valuationQuoteId,
-      type,
-      grams: numericGrams,
-      price: numericPrice,
-      createdAt: Date.now(),
-    } satisfies HoldingTransaction];
-    try {
-      await onChangeTransactions(next);
-    } catch (error) {
-      setFormError(error instanceof Error ? error.message : "无法保存交易记录");
-      return;
-    }
-    setDeleteError(null);
-    setGrams("");
-    setFormError(null);
-    setShowForm(false);
-  }
-
+  const missing = book.marketValue == null;
   return (
     <>
-      <SubHeader title="持仓与收益" onBack={onBack} />
-      <section className="content holdings-content">
-        <div className="portfolio-card">
-          <span className="eyebrow">持仓总市值</span>
-          <strong>{formatCurrency(totals.marketValue)}</strong>
-          {totals.marketValue === undefined && <p className="form-hint">部分持仓暂无有效报价，暂不计算总市值和盈亏</p>}
-          <div className="portfolio-stats">
-            <div><span>持仓成本</span><b>{formatCurrency(totals.cost)}</b></div>
-            <div><span>浮动盈亏</span><b className={profitClass(totals.profit)}>{signedMoney(totals.profit)}</b></div>
-            <div><span>收益率</span><b className={profitClass(totals.profit)}>{returnRate(totals.profit, totals.cost)}</b></div>
-          </div>
+      <Header
+        title="我的持仓"
+        action={
+          <>
+            <Eye model={model} />
+            <EntryButton model={model} />
+          </>
+        }
+      >
+        <Brand />
+      </Header>
+      <div className="scroll portfolio">
+        <div className="wave balance">
+          持仓市值（元）
+          <div className="price">{hidden ? "••••" : amount(book.marketValue)}</div>
         </div>
-
-        <div className="section-heading">
-          <div><strong>我的持仓</strong><span>{positions.length > 0 ? `${positions.length} 个产品` : "添加第一笔买入"}</span></div>
-          <button className="mini-action" onClick={() => setShowForm((value) => !value)}><IconPlus size={15} />记一笔</button>
+        <div className="stats">
+          {metric("今日收益", book.today)}
+          {metric("累计收益", book.total)}
         </div>
-
-        {showForm && (
-          <div className="transaction-form">
-            <div className="segmented">
-              <button className={type === "buy" ? "active" : ""} onClick={() => { setType("buy"); setFormError(null); }}>买入</button>
-              <button className={type === "sell" ? "active" : ""} onClick={() => { setType("sell"); setFormError(null); }}>卖出</button>
-            </div>
-            <select className="select-input" value={productId} onChange={(event) => changeProduct(event.target.value)}>
-              {HOLDING_PRODUCTS.map((product) => <option key={product.id} value={product.id}>{product.name}</option>)}
-            </select>
-            {"referenceLabel" in selectedProduct && <p className="valuation-note">{selectedProduct.referenceLabel}</p>}
-            <div className="transaction-inputs">
-              <label><span>克数</span><input value={grams} inputMode="decimal" placeholder="0.0000" onChange={(event) => setGrams(event.target.value)} /><small>克</small></label>
-              <label><span>成交价</span><input value={price} inputMode="decimal" placeholder="0.00" onChange={(event) => setPrice(event.target.value)} /><small>元/克</small></label>
-            </div>
-            {type === "sell" && <p className="form-hint">当前可卖出 {(selectedPosition?.grams ?? 0).toFixed(4)} 克</p>}
-            {formError && <p className="form-error">{formError}</p>}
-            <button className="primary-button" onClick={() => void addTransaction()}>保存{type === "buy" ? "买入" : "卖出"}记录</button>
-          </div>
+        <div className="stats secondary">
+          {metric("浮动盈亏", book.profit)}
+          {metric("已实现", book.realized)}
+        </div>
+        {book.invalid && <p className="warning">{book.invalid}</p>}
+        {(missing || book.today == null) && (
+          <p className="warning">
+            {missing ? "缺少有效报价，暂不汇总市值与盈亏" : "缺少昨价，暂不计算今日收益"}
+          </p>
         )}
-
-        {positions.length === 0 ? (
-          !showForm && <div className="holding-empty"><IconReceipt size={25} /><strong>还没有持仓记录</strong><span>点击“记一笔”录入积存金买入</span></div>
+        {book.weight > 0 ? (
+          <>
+            <details className="totals">
+              <summary className="between weights">
+                <span>
+                  持有 <b>{hidden ? "••••" : grams(book.weight)}</b> 克
+                </span>
+                <span>
+                  综合均价 <b>{hidden ? "••••" : amount(book.average)}</b> 元/克
+                </span>
+                <IconChevronDown size={16} />
+              </summary>
+              {!hidden && (
+                <div className="between breakdown">
+                  <span>持仓成本 ¥{amount(book.cost)}</span>
+                  <span>
+                    收益率 {book.profit == null ? "—" : signed((book.profit / book.cost) * 100) + "%"}
+                  </span>
+                </div>
+              )}
+            </details>
+            {!hidden && (
+              <div className="allocation" aria-label="克数占比">
+                {book.rows.map(({ position }) => {
+                  const percent = (position.grams / book.weight) * 100;
+                  return (
+                    <span
+                      key={position.quoteId}
+                      data-product={position.quoteId}
+                      style={{ width: percent + "%" }}
+                    >
+                      {percent >= 12 && Math.round(percent) + "%"}
+                    </span>
+                  );
+                })}
+              </div>
+            )}
+            {!hidden && (
+              <div className="legend">
+                {book.positions.map((p) => (
+                  <span key={p.quoteId}>
+                    <i data-product={p.quoteId} />
+                    {labels[p.quoteId] ?? p.quoteName} {Math.round((p.grams / book.weight) * 100)}%
+                  </span>
+                ))}
+              </div>
+            )}
+            <h2>平台持仓</h2>
+            {book.rows.map(({ position: p, profit, marketValue, quote }) => (
+              <details className="holding" key={p.quoteId}>
+                <summary>
+                  <span>
+                    <i data-product={p.quoteId} />
+                    {labels[p.quoteId] ?? p.quoteName}
+                  </span>
+                  <span>{hidden ? "••••" : grams(p.grams) + " 克"}</span>
+                  <b className={hidden ? "" : color(profit)}>{hidden ? "••••" : signed(profit)}</b>
+                </summary>
+                {!hidden && (
+                  <div className="holding-info">
+                    <span>市值 {amount(marketValue)}</span>
+                    <span>成本 {amount(p.averageCost)} 元/克</span>
+                    <span>收益率 {profit == null ? "—" : signed((profit / p.cost) * 100) + "%"}</span>
+                    <button className="accent" onClick={() => model.go("detail", p.valuationQuoteId)}>
+                      {p.quoteId === ALIPAY ? "Au99.99 参考估值" : "现价"} {amount(quote?.price)}
+                      <IconChevronRight size={14} />
+                    </button>
+                  </div>
+                )}
+              </details>
+            ))}
+            {book.rows.some((r) => r.position.quoteId === ALIPAY) && <small>支付宝按 Au99.99 参考估值</small>}
+          </>
         ) : (
-          <div className="position-list">
-            {totals.rows.map(({ position, quote, marketValue, profit }) => {
-              const isAlipay = position.quoteId === "alipay_accumulation";
-              return (
-                <button className="position-card" key={position.quoteId} disabled={isAlipay || !quote} onClick={() => onOpenDetail(position.valuationQuoteId)}>
-                  <div className="position-title"><strong>{position.quoteName}</strong>{isAlipay ? <span className="reference-badge">Au99.99 估值</span> : quote && <IconChevronRight size={16} />}</div>
-                  <div className="position-value"><strong>{formatCurrency(marketValue)}</strong><span className={profitClass(profit)}>{profit === undefined ? "暂无有效报价" : `${signedMoney(profit)} · ${returnRate(profit, position.cost)}`}</span></div>
-                  <div className="position-meta"><span>{position.grams.toFixed(4)} 克</span><span>成本 {position.averageCost.toFixed(2)}</span><span>{isAlipay ? "参考价" : "现价"} {quote?.price.toFixed(2) ?? "--"}</span></div>
-                </button>
-              );
-            })}
-          </div>
+          <Empty>{model.transactions.length ? "已全部卖出" : "暂无持仓，点击「记一笔」录入买入记录"}</Empty>
         )}
-
-        <div className="section-heading transaction-heading">
-          <div><strong>交易明细</strong><span>移动平均成本</span></div>
-        </div>
-        {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
-        <div className="transaction-list">
-          {[...transactions].sort((a, b) => b.createdAt - a.createdAt).map((transaction) => (
-            <div className="transaction-item" key={transaction.id}>
-              <div className={`transaction-badge ${transaction.type}`}>{transaction.type === "buy" ? "买" : "卖"}</div>
-              <div><strong>{transaction.quoteName}</strong><span><IconClock size={12} />{formatTransactionTime(transaction.createdAt)}</span></div>
-              <div><strong>{transaction.grams.toFixed(4)} 克</strong><span>¥{transaction.price.toFixed(2)}/克</span></div>
-              <button className="delete-button" aria-label="删除交易记录" onClick={() => void deleteTransaction(transaction)}><IconTrash size={16} /></button>
-            </div>
-          ))}
-        </div>
-      </section>
+        <LinkRow onClick={() => model.go("trades")}>
+          <h3>交易明细</h3>
+        </LinkRow>
+      </div>
     </>
   );
 }
 
-function returnRate(profit: number | undefined, cost: number): string {
-  if (profit === undefined) return "--";
-  return `${signed(cost > 0 ? profit / cost * 100 : 0)}%`;
+export function Trades({ model }: ViewProps) {
+  const months = [...new Set(model.transactions.map((t) => dateInput(t.createdAt).slice(0, 7)))]
+    .sort()
+    .reverse();
+  const [month, setMonth] = useState(months[0] ?? "");
+  const [product, setProduct] = useState("");
+  const [type, setType] = useState("all");
+  const rows = model.transactions
+    .filter(
+      (t) =>
+        (!month || dateInput(t.createdAt).startsWith(month)) &&
+        (!product || product === t.quoteId) &&
+        (type === "all" || type === t.type),
+    )
+    .sort((a, b) => b.createdAt - a.createdAt);
+  function weight(kind: TransactionType) {
+    return grams(rows.filter((t) => t.type === kind).reduce((sum, t) => sum + t.grams, 0));
+  }
+  return (
+    <>
+      <Header title="交易明细" back={model.back} action={<EntryButton model={model} />} />
+      <div className="scroll trades">
+        <Segments
+          items={[
+            ["all", "全部"],
+            ["buy", "买入"],
+            ["sell", "卖出"],
+          ]}
+          value={type}
+          onChange={setType}
+        />
+        <div className="between filters">
+          <label>
+            <IconCalendarMonth />
+            <select aria-label="月份" value={month} onChange={(e) => setMonth(e.target.value)}>
+              <option value="">全部月份</option>
+              {months.map((v) => (
+                <option key={v} value={v}>
+                  {v.replace("-", " 年 ")} 月
+                </option>
+              ))}
+            </select>
+          </label>
+          <label>
+            <IconAdjustmentsHorizontal />
+            <select aria-label="平台" value={product} onChange={(e) => setProduct(e.target.value)}>
+              <option value="">全部平台</option>
+              {PRODUCTS.map((id) => (
+                <option key={id} value={id}>
+                  {labels[id]}
+                </option>
+              ))}
+            </select>
+          </label>
+        </div>
+        <div className="pair tinted">
+          <span>
+            买入 <b>{weight("buy")}</b> 克
+          </span>
+          <span>
+            卖出 <b>{weight("sell")}</b> 克
+          </span>
+        </div>
+        {rows.map((t) => (
+          <button className="trade line" key={t.id} onClick={() => model.go("trade", t.quoteId, t.id)}>
+            <b className={t.type === "buy" ? "up" : "down"}>{t.type === "buy" ? "买" : "卖"}</b>
+            <span>
+              <strong>{labels[t.quoteId] ?? t.quoteName}</strong>
+              <small>
+                {shortDate(t.createdAt)}　{shortTime(t.createdAt)}
+              </small>
+            </span>
+            <span>
+              <strong>{grams(t.grams)} 克</strong>
+              <small>¥{amount(t.price)}/克</small>
+            </span>
+            <IconChevronRight size={17} />
+          </button>
+        ))}
+        <p>共 {rows.length} 笔交易</p>
+      </div>
+    </>
+  );
 }
 
-function formatCurrency(value: number | undefined): string {
-  if (value === undefined) return "--";
-  return `¥${value.toLocaleString("zh-CN", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function editablePrice(value: number) {
+  return Number(value.toFixed(2)) === value ? value.toFixed(2) : String(value);
 }
+export function TradeEditor({ model }: ViewProps) {
+  const original = model.transactions.find((t) => t.id === model.route.edit);
+  const [id, setId] = useState(original?.quoteId ?? PRODUCTS[0]);
+  const [type, setType] = useState<TransactionType>(original?.type ?? "buy");
+  const [time, setTime] = useState(dateInput(original?.createdAt ?? Date.now()));
+  const [weight, setWeight] = useState(original ? editablePrice(original.grams) : "");
+  const [price, setPrice] = useState(
+    original ? editablePrice(original.price) : (model.live(valuationId(id))?.price.toFixed(2) ?? ""),
+  );
+  const [fee, setFee] = useState(editablePrice(original?.fee ?? 0));
+  const [error, setError] = useState("");
+  const [saving, setSaving] = useState(false);
+  const buy = type === "buy";
+  const total = Number(weight) * Number(price) + (buy ? 1 : -1) * Number(fee);
+  async function submit(remove = false) {
+    if (saving) return;
+    setSaving(true);
+    try {
+      const createdAt =
+        original && time === dateInput(original.createdAt)
+          ? original.createdAt
+          : Date.parse(time + ":00+08:00");
+      const trade: HoldingTransaction = {
+        id: original?.id ?? crypto.randomUUID(),
+        quoteId: id,
+        quoteName: labels[id],
+        valuationQuoteId: valuationId(id),
+        type,
+        createdAt,
+        grams: Number(weight),
+        price: Number(price),
+        fee: Number(fee),
+      };
+      if (!remove && (!Number.isFinite(createdAt) || createdAt > Date.now() || createdAt <= 0))
+        throw new Error("请检查成交时间，不能晚于现在");
+      if (model.route.edit && !original) throw new Error("这笔交易已不存在，请返回刷新");
+      if (remove && !confirm("确认删除这笔交易？")) return;
+      const next = remove
+        ? model.transactions.filter((t) => t.id !== original?.id)
+        : original
+          ? model.transactions.map((t) => (t.id === original.id ? trade : t))
+          : [...model.transactions, trade];
+      await saveTransactions(next);
+      model.back();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setSaving(false);
+    }
+  }
 
-function signedMoney(value: number | undefined): string {
-  if (value === undefined) return "--";
-  return `${value >= 0 ? "+" : "-"}¥${Math.abs(value).toFixed(2)}`;
-}
-
-function profitClass(value: number | undefined): "profit-up" | "profit-down" | "profit-flat" {
-  if (value === undefined) return "profit-flat";
-  if (value > 0.005) return "profit-up";
-  if (value < -0.005) return "profit-down";
-  return "profit-flat";
-}
-
-function formatTransactionTime(timestamp: number): string {
-  return new Intl.DateTimeFormat("zh-CN", {
-    month: "numeric",
-    day: "numeric",
-    hour: "2-digit",
-    minute: "2-digit",
-    hour12: false,
-  }).format(timestamp);
+  return (
+    <>
+      <Header
+        title={original ? "编辑交易" : "记一笔"}
+        back={model.back}
+        action={
+          original && (
+            <button className="danger" onClick={() => void submit(true)}>
+              删除
+            </button>
+          )
+        }
+      />
+      <div className="scroll edit-trade">
+        <Segments<TransactionType>
+          items={[
+            ["buy", "买入"],
+            ["sell", "卖出"],
+          ]}
+          value={type}
+          onChange={setType}
+        />
+        <label className="line">
+          交易平台
+          <select
+            value={id}
+            onChange={(e) => {
+              const next = e.target.value;
+              setId(next);
+              if (!original) setPrice(model.live(valuationId(next))?.price.toFixed(2) ?? "");
+            }}
+          >
+            {PRODUCTS.map((key) => (
+              <option key={key} value={key}>
+                {labels[key]}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="line">
+          成交时间
+          <input
+            title="北京时间"
+            aria-label="成交时间"
+            type="datetime-local"
+            value={time}
+            max={dateInput(Date.now())}
+            onChange={(e) => setTime(e.target.value)}
+          />
+        </label>
+        <label className="line">
+          {buy ? "买入" : "卖出"}克数
+          <input
+            type="number"
+            step="any"
+            min="0"
+            placeholder="0.00"
+            value={weight}
+            onChange={(e) => setWeight(e.target.value)}
+          />
+          克
+        </label>
+        <label className="line">
+          成交单价
+          <input type="number" step="any" min="0" value={price} onChange={(e) => setPrice(e.target.value)} />
+          元/克
+        </label>
+        <label className="line">
+          手续费
+          <input type="number" min="0" step="any" value={fee} onChange={(e) => setFee(e.target.value)} />元
+        </label>
+        <div className="tinted total">
+          <div className="line">
+            {buy ? "实际支出" : "实际收入"}
+            <b>¥{amount(total)}</b>
+          </div>
+          <div className="line">
+            {buy ? "含费成本" : "扣费单价"}
+            <strong>{Number(weight) > 0 ? amount(total / Number(weight)) : "—"} 元/克</strong>
+          </div>
+        </div>
+        {id === ALIPAY && <small>按 Au99.99 参考估值，请填入实际成交单价。</small>}
+        {error && (
+          <p role="alert" className="danger">
+            {error}
+          </p>
+        )}
+      </div>
+      <footer>
+        <button className="primary" disabled={saving} onClick={() => void submit()}>
+          {original ? "保存修改" : "保存交易"}
+        </button>
+      </footer>
+    </>
+  );
 }

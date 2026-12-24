@@ -9,14 +9,15 @@ import {
   saveAlerts,
   STORAGE_KEYS,
 } from "./storage";
-import { chinaDayStart, DAY_MS, isFreshQuote, priceChange } from "./quoteMetrics";
+import { isFreshQuote, priceChange } from "./quoteMetrics";
 import { formatTime } from "./format";
-import { calculatePositions } from "./holdings";
+import { alertTitle, evaluate, inQuietHours } from "./alerts";
+import { appendQuotes, mergeHistory } from "./history";
+import { calculatePositions, portfolio } from "./holdings";
 import type {
   GoldApiPayload,
   HistoryApiPayload,
-  HistoryPoint,
-  PriceAlert,
+  AlertEvent,
   PriceDirection,
   Quote,
   QuoteHistory,
@@ -29,15 +30,6 @@ const HISTORY_API_URL = "https://gold-api.pixidou.com/v1/history?days=7";
 const ALARM_NAME = "refresh-gold-quotes";
 const BACKGROUND_INTERVAL_MINUTES = 0.5;
 const REQUEST_TIMEOUT_MS = 20_000;
-const HISTORY_RETENTION_MS = 7 * DAY_MS;
-const MINUTE_MS = 60 * 1_000;
-const DAILY_HISTORY_QUOTE_IDS = new Set([
-  "shuibei_gold",
-  "retail_store_gold",
-  "bank_investment_bar",
-  "gold_recycle",
-]);
-
 chrome.runtime.onInstalled.addListener(() => {
   void bootstrap();
 });
@@ -63,7 +55,7 @@ chrome.storage.onChanged.addListener((changes, areaName) => {
     void applyRemoteSyncIfNewer();
     return;
   }
-  if (areaName === "local" && changes[STORAGE_KEYS.settings]) {
+  if (areaName === "local" && (changes[STORAGE_KEYS.settings] || changes[STORAGE_KEYS.transactions])) {
     void updateBadge();
   }
 });
@@ -89,7 +81,9 @@ async function ensureAlarm(): Promise<void> {
 // Alarms and popup messages can arrive together. Only one request may update storage at a time.
 let inFlight: Promise<RefreshResult> | undefined;
 function refreshQuotes(force = false): Promise<RefreshResult> {
-  inFlight ??= fetchAndStoreQuotes(force).finally(() => { inFlight = undefined; });
+  inFlight ??= fetchAndStoreQuotes(force).finally(() => {
+    inFlight = undefined;
+  });
   return inFlight;
 }
 
@@ -115,12 +109,13 @@ async function fetchAndStoreQuotes(force: boolean): Promise<RefreshResult> {
     if (previousSnapshot && payload.fetchedAt < previousSnapshot.fetchedAt) {
       return { ok: true, snapshot: previousSnapshot };
     }
-    const previousPrices = previousSnapshot?.fetchedAt === payload.fetchedAt
-      ? previousSnapshot.previousPrices
-      : Object.fromEntries(previousSnapshot?.quotes.map((quote) => [quote.id, quote.price]) ?? []);
+    const previousPrices =
+      previousSnapshot?.fetchedAt === payload.fetchedAt
+        ? previousSnapshot.previousPrices
+        : Object.fromEntries(previousSnapshot?.quotes.map((quote) => [quote.id, quote.price]) ?? []);
     const snapshot: QuoteSnapshot = { ...payload, previousPrices };
     const freshQuotes = payload.quotes.filter((quote) => isFreshQuote(quote, payload));
-    const history = await updateHistory(freshQuotes, payload.fetchedAt);
+    const history = appendQuotes(await getHistory(), freshQuotes, payload.fetchedAt);
 
     await chrome.storage.local.set({
       [STORAGE_KEYS.snapshot]: snapshot,
@@ -128,7 +123,7 @@ async function fetchAndStoreQuotes(force: boolean): Promise<RefreshResult> {
     });
 
     await updateBadge(snapshot);
-    await evaluateAlerts(freshQuotes);
+    await evaluateAlerts(freshQuotes, history);
     return { ok: true, snapshot };
   } catch (error) {
     await markBadgeStale(errorMessage(error));
@@ -136,24 +131,6 @@ async function fetchAndStoreQuotes(force: boolean): Promise<RefreshResult> {
   } finally {
     clearTimeout(timeout);
   }
-}
-
-async function updateHistory(quotes: Quote[], fetchedAt: number): Promise<QuoteHistory> {
-  const history = await getHistory();
-  const cutoff = fetchedAt - HISTORY_RETENTION_MS;
-
-  for (const quote of quotes) {
-    const byTime = new Map<number, HistoryPoint>();
-    for (const point of history[quote.id] ?? []) {
-      const time = historyBucketTime(quote.id, point.time);
-      if (time >= cutoff) byTime.set(time, { ...point, time });
-    }
-    const time = historyBucketTime(quote.id, quote.sourceTime ?? fetchedAt);
-    byTime.set(time, { time, price: quote.price });
-    history[quote.id] = [...byTime.values()].sort((a, b) => a.time - b.time);
-  }
-
-  return history;
 }
 
 async function refreshHistoryFromServer(): Promise<void> {
@@ -167,22 +144,14 @@ async function refreshHistoryFromServer(): Promise<void> {
     });
     if (!response.ok) return;
     const payload = (await response.json()) as Partial<HistoryApiPayload>;
-    if (!payload.success || !isQuoteHistory(payload.history)) return;
-
-    const localHistory = await getHistory();
-    const cutoff = Date.now() - HISTORY_RETENTION_MS;
-    const merged: QuoteHistory = {};
-    const quoteIds = new Set([...Object.keys(localHistory), ...Object.keys(payload.history)]);
-
-    for (const quoteId of quoteIds) {
-      const byTime = new Map<number, HistoryPoint>();
-      for (const point of [...(payload.history[quoteId] ?? []), ...(localHistory[quoteId] ?? [])]) {
-        const time = historyBucketTime(quoteId, point.time);
-        if (time >= cutoff) byTime.set(time, { ...point, time });
-      }
-      merged[quoteId] = [...byTime.values()].sort((a, b) => a.time - b.time);
-    }
-
+    if (
+      !payload.success ||
+      !payload.history ||
+      !Object.values(payload.history).some((points) => points.length)
+    )
+      return;
+    // Older cloud points may fill gaps but must never replace local samples.
+    const merged = mergeHistory(payload.history, await getHistory(), Date.now());
     await chrome.storage.local.set({ [STORAGE_KEYS.history]: merged });
   } catch {
     // The locally collected history remains available when the public history endpoint is offline.
@@ -191,90 +160,63 @@ async function refreshHistoryFromServer(): Promise<void> {
   }
 }
 
-function historyBucketTime(quoteId: string, timestamp: number): number {
-  if (DAILY_HISTORY_QUOTE_IDS.has(quoteId)) {
-    return chinaDayStart(timestamp);
-  }
-  return Math.floor(timestamp / MINUTE_MS) * MINUTE_MS;
-}
-
-function isQuoteHistory(value: unknown): value is QuoteHistory {
-  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
-  return Object.values(value).every((points) => Array.isArray(points) && points.every((point) => (
-    typeof point === "object"
-      && point !== null
-      && "time" in point
-      && "price" in point
-      && typeof point.time === "number"
-      && Number.isFinite(point.time)
-      && typeof point.price === "number"
-      && Number.isFinite(point.price)
-  )));
-}
-
-async function evaluateAlerts(quotes: Quote[]): Promise<void> {
-  const [alerts, transactions] = await Promise.all([getAlerts(), getTransactions()]);
-  if (alerts.length === 0) return;
+async function evaluateAlerts(quotes: Quote[], history: QuoteHistory) {
+  const [alerts, transactions, settings] = await Promise.all([getAlerts(), getTransactions(), getSettings()]);
+  if (!alerts.length) return;
   const positions = calculatePositions(transactions);
-
+  const events: AlertEvent[] = [];
+  const now = Date.now();
+  const muted = inQuietHours(settings.quiet, now);
   let changed = false;
   for (const alert of alerts) {
     if (!alert.enabled || alert.completed) continue;
-    const quote = quotes.find((item) => item.id === alert.quoteId);
+    const quote = quotes.find((q) => q.id === alert.quoteId);
     if (!quote) continue;
-
-    const kind = alert.kind ?? "price";
-    const position = positions.find((item) => item.quoteId === alert.quoteId);
-    if (kind === "costPercent" && !position) continue;
-    const currentValue = kind === "costPercent" && position
-      ? ((quote.price - position.averageCost) / position.averageCost) * 100
-      : quote.price;
-    const conditionMet = alert.direction === "above"
-      ? currentValue >= alert.threshold
-      : currentValue <= alert.threshold;
-
-    if (conditionMet && !alert.conditionMet) {
-      await notifyAlert(alert, quote, currentValue);
-      alert.conditionMet = true;
-      if (alert.notifyMode === "once") {
-        alert.completed = true;
-        alert.enabled = false;
+    const state = evaluate(
+      alert,
+      quote,
+      positions.find((p) => p.quoteId === alert.quoteId),
+      history[quote.id] ?? [],
+    );
+    if (!state || state.met === alert.conditionMet) continue;
+    alert.conditionMet = state.met;
+    changed = true;
+    if (!state.met) continue;
+    const event: AlertEvent = {
+      id: crypto.randomUUID(),
+      time: now,
+      kind: alert.kind ?? "price",
+      direction: alert.direction,
+      title: alertTitle(alert),
+      message: state.message,
+      muted,
+    };
+    if (!muted) {
+      try {
+        await chrome.notifications.create("gold-alert-" + event.id, {
+          type: "basic",
+          iconUrl: "icons/icon128.png",
+          title: event.title,
+          message: event.message,
+          priority: 2,
+        });
+      } catch {
+        alert.conditionMet = false;
+        continue;
       }
-      changed = true;
-    } else if (!conditionMet && alert.conditionMet) {
-      alert.conditionMet = false;
-      changed = true;
+    }
+    events.push(event);
+    if (alert.notifyMode === "once") {
+      alert.enabled = false;
+      alert.completed = true;
     }
   }
-
-  if (changed) await saveAlerts(alerts);
-}
-
-async function notifyAlert(alert: PriceAlert, quote: Quote, currentValue: number): Promise<void> {
-  if (alert.kind === "costPercent") {
-    const directionText = alert.direction === "above" ? "达到收益目标" : "达到回撤提醒";
-    await chrome.notifications.create(`gold-alert-${alert.id}-${Date.now()}`, {
-      type: "basic",
-      iconUrl: "icons/icon128.png",
-      title: `${quote.name} 持仓提醒`,
-      message: `当前相对成本 ${formatSignedPercent(currentValue)}，已${directionText} ${formatSignedPercent(alert.threshold)}`,
-      priority: 2,
-    });
-    return;
+  if (events.length) {
+    const key = STORAGE_KEYS.events;
+    const prior = (await chrome.storage.local.get(key))[key] as AlertEvent[] | undefined;
+    await chrome.storage.local.set({ [key]: [...events, ...(prior ?? [])].slice(0, 100) });
   }
-  const directionText = alert.direction === "above" ? "达到或高于" : "达到或低于";
-  const intentText = alert.intent === "buy" ? "目标买入价" : alert.intent === "takeProfit" ? "目标止盈价" : "目标价格";
-  await chrome.notifications.create(`gold-alert-${alert.id}-${Date.now()}`, {
-    type: "basic",
-    iconUrl: "icons/icon128.png",
-    title: `${quote.name} 到价提醒`,
-    message: `当前 ${formatPrice(quote.price)} ${quote.unit}，${intentText}已${directionText} ${formatPrice(alert.threshold)}`,
-    priority: 2,
-  });
-}
-
-function formatSignedPercent(value: number): string {
-  return `${value > 0 ? "+" : ""}${value.toFixed(2)}%`;
+  if (changed) await saveAlerts(alerts);
 }
 
 async function updateBadge(snapshot?: QuoteSnapshot | null): Promise<void> {
@@ -282,37 +224,71 @@ async function updateBadge(snapshot?: QuoteSnapshot | null): Promise<void> {
     snapshot === undefined ? getSnapshot() : Promise.resolve(snapshot),
     getSettings(),
   ]);
-  const quote = currentSnapshot?.quotes.find((item) => item.id === settings.badgeQuoteId);
-  if (!quote || !currentSnapshot) return markBadgeUnavailable();
+  if (!currentSnapshot) return markBadgeUnavailable();
+  if (settings.badgeMode === "return") {
+    if (settings.privacy) return markBadgeUnavailable("已隐藏持仓收益率");
+    const fresh = currentSnapshot.quotes.filter((q) => isFreshQuote(q, currentSnapshot));
+    const book = portfolio(await getTransactions(), fresh);
+    if (!book.cost || book.profit == null) return markBadgeUnavailable("暂无有效持仓估值");
+    const percent = (book.profit / book.cost) * 100;
+    return showPercent(percent, "持仓浮动收益率 " + percent.toFixed(2) + "%");
+  }
+  const quote = currentSnapshot.quotes.find((item) => item.id === settings.badgeQuoteId);
+  if (!quote) return markBadgeUnavailable();
   if (!isFreshQuote(quote, currentSnapshot)) return markBadgeStale("暂无新报价");
+  const title =
+    quote.name +
+    " " +
+    formatPrice(quote.price) +
+    " " +
+    quote.unit +
+    "\n更新于 " +
+    formatTime(quote.sourceTime);
+  if (settings.badgeMode === "change") {
+    const percent =
+      quote.changePercent ??
+      (quote.yesterdayPrice ? (quote.price / quote.yesterdayPrice - 1) * 100 : undefined);
+    if (percent == null) return markBadgeUnavailable(quote.name + " 暂无日涨跌幅");
+    return showPercent(percent, title);
+  }
+  const { direction } = priceChange(quote, currentSnapshot.previousPrices[quote.id]);
+  await showBadge(formatBadgePrice(quote.price), title, direction);
+}
 
-  const previousPrice = currentSnapshot?.previousPrices[quote.id];
-  const { direction } = priceChange(quote, previousPrice);
+function showPercent(percent: number, title: string) {
+  const text = percent.toFixed(Math.abs(percent) < 10 ? 1 : 0) + "%";
+  return showBadge(text, title, percent === 0 ? "flat" : percent > 0 ? "up" : "down");
+}
+
+async function showBadge(text: string, title: string, direction: PriceDirection) {
   await Promise.all([
-    chrome.action.setBadgeText({ text: formatBadgePrice(quote.price) }),
+    chrome.action.setBadgeText({ text }),
     chrome.action.setBadgeBackgroundColor({ color: badgeColor(direction) }),
-    chrome.action.setTitle({
-      title: `${quote.name} ${formatPrice(quote.price)} ${quote.unit}\n更新于 ${formatTime(quote.sourceTime)}`,
-    }),
+    chrome.action.setTitle({ title }),
   ]);
 }
 
-async function markBadgeUnavailable(): Promise<void> {
+async function markBadgeUnavailable(title = "暂无报价"): Promise<void> {
   await Promise.all([
     chrome.action.setBadgeText({ text: "--" }),
-    chrome.action.setTitle({ title: "暂无报价" }),
+    chrome.action.setTitle({ title }),
     chrome.action.setBadgeBackgroundColor({ color: "#555A60" }),
   ]);
 }
 
 async function markBadgeStale(reason: string): Promise<void> {
   const [snapshot, settings] = await Promise.all([getSnapshot(), getSettings()]);
+  if (settings.badgeMode === "return") return markBadgeUnavailable("无法更新持仓收益率");
   const quote = snapshot?.quotes.find((item) => item.id === settings.badgeQuoteId);
   if (!quote) return markBadgeUnavailable();
   await Promise.all([
-    chrome.action.setBadgeText({ text: formatBadgePrice(quote.price) }),
+    chrome.action.setBadgeText({
+      text: settings.badgeMode && settings.badgeMode !== "price" ? "--" : formatBadgePrice(quote.price),
+    }),
     chrome.action.setBadgeBackgroundColor({ color: "#555A60" }),
-    chrome.action.setTitle({ title: `${quote.name} ${formatPrice(quote.price)} ${quote.unit}\n更新失败：${reason}` }),
+    chrome.action.setTitle({
+      title: `${quote.name} ${formatPrice(quote.price)} ${quote.unit}\n更新失败：${reason}`,
+    }),
   ]);
 }
 

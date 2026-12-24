@@ -2,8 +2,8 @@ export type QuoteCategory = "accumulation" | "domestic" | "international" | "ret
 export type PriceDirection = "up" | "down" | "flat";
 export type RefreshInterval = 10 | 30 | 60;
 export type AlertDirection = "above" | "below";
-export type AlertKind = "price" | "costPercent";
-export type AlertIntent = "buy" | "takeProfit" | "costChange";
+export type AlertKind = "price" | "costPercent" | "movement";
+export type AlertIntent = "buy" | "takeProfit" | "costChange" | "movement";
 export type AlertNotifyMode = "once" | "cross";
 export type TransactionType = "buy" | "sell";
 
@@ -76,7 +76,28 @@ export interface HistoryApiPayload {
   history: QuoteHistory;
 }
 
+export type Theme = "system" | "light" | "dark";
+export interface QuietHours {
+  enabled: boolean;
+  start: string;
+  end: string;
+}
+export interface AlertEvent {
+  id: string;
+  title: string;
+  message: string;
+  time: number;
+  direction: AlertDirection;
+  kind: AlertKind;
+  muted: boolean;
+}
+
 export interface ExtensionSettings {
+  theme?: Theme;
+  watchOrder?: string[];
+  privacy?: boolean;
+  quiet?: QuietHours;
+  badgeMode?: "price" | "change" | "return";
   refreshInterval: RefreshInterval;
   badgeQuoteId: string;
   hiddenQuoteIds: string[];
@@ -104,6 +125,7 @@ export interface HoldingTransaction {
   valuationQuoteId?: string;
   type: TransactionType;
   grams: number;
+  fee?: number;
   price: number;
   createdAt: number;
 }
@@ -144,6 +166,7 @@ export interface RefreshResult {
 }
 
 export const DEFAULT_SETTINGS: ExtensionSettings = {
+  theme: "system",
   refreshInterval: 10,
   badgeQuoteId: "jd_zs_accumulation",
   hiddenQuoteIds: [],
