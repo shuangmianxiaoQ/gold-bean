@@ -1,9 +1,19 @@
 * {
   box-sizing: border-box;
 }
+/* Chrome sizes the popup from its document. A viewport-relative height can
+   lock the first layout to Chrome's 25px minimum, before React even mounts. */
+html {
+  width: 400px;
+  height: 600px;
+}
+body,
+#root,
+main {
+  height: 100%;
+}
 body {
   margin: 0;
-  width: 400px;
   font:
     16px/1.4 "Inter",
     Arial,
@@ -26,14 +36,10 @@ main {
   --up: #cc201d;
   --down: #148036;
   --blue: #3876ae;
-  --shade: #8c77671a;
   color-scheme: light;
   position: relative;
   display: flex;
   flex-direction: column;
-  width: 400px;
-  height: 600px;
-  max-height: 100vh;
   background: var(--bg);
   color: var(--fg);
   overflow: hidden;
@@ -53,7 +59,6 @@ main[data-theme="dark"] {
   --up: #ff6664;
   --down: #67d596;
   --blue: #92c7f6;
-  --shade: #ffffff0d;
   color-scheme: dark;
 }
 button,
@@ -75,10 +80,10 @@ label.picker {
 }
 button {
   border-radius: 6px;
-  transition: background-color 120ms;
 }
-button:hover:enabled {
-  background-color: var(--shade);
+button[aria-expanded="true"] > .disclosure-arrow,
+details[open] > summary > .disclosure-arrow {
+  transform: rotate(90deg);
 }
 button:active:enabled {
   opacity: 0.76;
@@ -296,8 +301,7 @@ nav [aria-current]::after,
 .segments button + button {
   border-left: 1px solid var(--line);
 }
-.segments button[aria-pressed="true"],
-.segments button[aria-pressed="true"]:hover {
+.segments button[aria-pressed="true"] {
   background: var(--accent);
   color: var(--onAccent);
 }
@@ -317,8 +321,7 @@ nav [aria-current]::after,
 footer {
   padding: 10px 16px 17px;
 }
-.primary,
-.primary:hover:enabled {
+.primary {
   font-size: 18px;
   min-height: 49px;
   width: 100%;

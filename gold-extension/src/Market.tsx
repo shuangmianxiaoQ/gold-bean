@@ -174,7 +174,8 @@ export function Home({ model }: ViewProps) {
               aria-expanded={expanded}
               onClick={() => setExpanded(!expanded)}
             >
-              实物黄金{expanded ? <IconChevronDown size={19} /> : <IconChevronRight size={19} />}
+              实物黄金
+              <IconChevronRight className="disclosure-arrow" size={19} />
             </button>
             {expanded &&
               retail.map((id) => {
@@ -198,7 +199,7 @@ export function Home({ model }: ViewProps) {
 export function Detail({ model }: ViewProps) {
   const id = model.route.id!;
   const q = model.quote(id);
-  const [period, setPeriod] = useState<Period>("week");
+  const [selectedPeriod, setPeriod] = useState<Period>();
   const [cost, setCost] = useState(true);
   const [marks, setMarks] = useState(true);
   const [compare, setCompare] = useState("");
@@ -213,6 +214,7 @@ export function Detail({ model }: ViewProps) {
       </>
     );
   const daily = q.category === "retail";
+  const period = selectedPeriod ?? (daily ? "week" : "day");
   const range = timeRange(period, Date.now());
   const pointsFor = (key: string) =>
     (model.history[key] ?? []).filter((p) => p.time >= range[0] && p.time <= range[1]);

@@ -162,10 +162,10 @@ export function SettingsView({ model }: ViewProps) {
             }
           />
         </div>
-        <button className="line" onClick={() => setBadge(!badge)}>
+        <button className="line" aria-expanded={badge} onClick={() => setBadge(!badge)}>
           <IconTag />
           工具栏角标<span className="push">{mode === "return" ? "持仓收益率" : labels[s.badgeQuoteId]}</span>
-          <IconChevronRight size={17} />
+          <IconChevronRight className="disclosure-arrow" size={17} />
         </button>
         {badge && (
           <div className="extra">
@@ -202,11 +202,11 @@ export function SettingsView({ model }: ViewProps) {
           <span>{visibleIds(s).length} 项</span>
         </LinkRow>
         <h3>数据管理</h3>
-        <button className="line" onClick={() => setSync(!sync)}>
+        <button className="line" aria-expanded={sync} onClick={() => setSync(!sync)}>
           <IconCloudCheck />
           Chrome 同步
           <span className={"push " + (model.sync.state === "error" ? "danger" : "")}>{status}</span>
-          <IconChevronRight size={17} />
+          <IconChevronRight className="disclosure-arrow" size={17} />
         </button>
         {sync && (
           <div className="extra">

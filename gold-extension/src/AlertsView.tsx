@@ -56,11 +56,11 @@ function Quiet({ model }: ViewProps) {
   const [draft, setDraft] = useState(current);
   return (
     <div className="quiet tinted">
-      <button className="between" onClick={() => setOpen(!open)}>
+      <button className="between" aria-expanded={open} onClick={() => setOpen(!open)}>
         <IconMoon />
         <strong>免打扰</strong>
         {current.enabled ? current.start + " – " + current.end : "未开启"}
-        <IconChevronRight size={17} />
+        <IconChevronRight className="disclosure-arrow" size={17} />
       </button>
       {open && (
         <div>

@@ -2,7 +2,6 @@ import { useState } from "react";
 import {
   IconAdjustmentsHorizontal,
   IconCalendarMonth,
-  IconChevronDown,
   IconChevronRight,
   IconPlus,
 } from "@tabler/icons-react";
@@ -76,7 +75,7 @@ export function HoldingsView({ model }: ViewProps) {
                 <span>
                   综合均价 <b>{hidden ? "••••" : amount(book.average)}</b> 元/克
                 </span>
-                <IconChevronDown size={16} />
+                <IconChevronRight className="disclosure-arrow" size={16} />
               </summary>
               {!hidden && (
                 <div className="between breakdown">

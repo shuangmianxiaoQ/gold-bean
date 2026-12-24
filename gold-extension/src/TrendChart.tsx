@@ -8,7 +8,7 @@ export type Period = "hour" | "day" | "week" | "month";
 export function timeRange(period: Period, now: number) {
   const day = chinaDayStart(now);
   if (period === "hour") return [now - 60 * MINUTE, now];
-  if (period === "day") return [day, day + DAY_MS];
+  if (period === "day") return [day, now];
   return [day - (period === "week" ? 6 : 29) * DAY_MS, now];
 }
 
@@ -74,8 +74,7 @@ function paint(canvas: HTMLCanvasElement, series: Series) {
       rule(py, token("line"));
       ctx.fillText(price.toFixed(high - low >= 10 ? 0 : 2), 0, py, left - 4);
       const t = start + (end - start) * ratio;
-      const label =
-        end - start > DAY_MS ? shortDate(t) : i === 3 && end - start === DAY_MS ? "24:00" : shortTime(t);
+      const label = end - start > DAY_MS ? shortDate(t) : shortTime(t);
       ctx.fillText(label, Math.min(w - 34, x(t) - 16), h - 10);
     }
   }

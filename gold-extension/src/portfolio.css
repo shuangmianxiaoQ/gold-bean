@@ -25,9 +25,6 @@
   height: 43px;
   cursor: pointer;
 }
-.totals[open] .weights svg {
-  transform: rotate(180deg);
-}
 .breakdown {
   padding-bottom: 9px;
   font-size: 15px;
