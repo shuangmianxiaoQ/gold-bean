@@ -17,8 +17,8 @@ export function grams(value: number) {
     useGrouping: false,
   });
 }
-export function dateInput(timestamp: number) {
-  return new Date(timestamp + 8 * 3600000).toISOString().slice(0, 16);
+export function dateInput(timestamp: number, seconds = false) {
+  return new Date(timestamp + 8 * 3600000).toISOString().slice(0, seconds ? 19 : 16);
 }
 export function shortDate(timestamp: number) {
   return dateInput(timestamp).slice(5, 10).replace("-", "/");

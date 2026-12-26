@@ -59,6 +59,7 @@ export interface ExchangeRates {
 
 export interface QuoteSnapshot extends GoldApiPayload {
   previousPrices: Record<string, number>;
+  lastValuations?: Quote[];
 }
 
 export interface HistoryPoint {

@@ -1,5 +1,5 @@
 import { isCompletePayload, mergeWithFallback, type SourceKey } from "./fallback.ts";
-import { historyResponse } from "./history.ts";
+import { historyResponse, recordHistory } from "./history.ts";
 
 const JD_BASE_URL =
   "https://api.jdjygold.com/gw2/generic/jrm/h5/m/stdLatestPrice?productSku=";
@@ -211,6 +211,11 @@ export default {
     }
 
     const fetchedPayload = await fetchQuotes();
+    if (fetchedPayload.quotes.length && env.DB) {
+      ctx.waitUntil(recordHistory(env.DB, fetchedPayload.quotes).catch(() => {
+        console.warn({ event: "gold_history_write_failed" });
+      }));
+    }
     let fallbackPayload: GoldApiPayload | undefined;
     let payload = fetchedPayload;
 
@@ -440,15 +445,15 @@ function median(values: number[]): number {
     : (sorted[middle - 1] + sorted[middle]) / 2;
 }
 
-function latestSafeTime(values: Array<number | undefined>, fetchedAt: number): number {
+function latestSafeTime(values: Array<number | undefined>, fetchedAt: number): number | undefined {
   const safeValues = values
     .map((value) => safeSourceTime(value, fetchedAt))
     .filter((value): value is number => value !== undefined);
-  return safeValues.length > 0 ? Math.max(...safeValues) : fetchedAt;
+  return safeValues.length > 0 ? Math.max(...safeValues) : undefined;
 }
 
 function safeSourceTime(value: number | undefined, fetchedAt: number): number | undefined {
-  if (!value || value > fetchedAt + 5 * 60 * 1_000) return fetchedAt;
+  if (!value || !Number.isSafeInteger(value) || value <= 0 || value > fetchedAt + 5 * 60 * 1_000) return undefined;
   return value;
 }
 

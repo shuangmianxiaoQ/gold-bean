@@ -87,6 +87,10 @@ canvas {
   letter-spacing: -0.5px;
   overflow-wrap: anywhere;
 }
+.summary-time {
+  font-size: 12px;
+  white-space: nowrap;
+}
 .summary span + span {
   padding-left: 13px;
   border-left: 1px solid var(--line);

@@ -3,10 +3,13 @@ import {
   IconAdjustmentsHorizontal,
   IconCalendarMonth,
   IconChevronRight,
+  IconFileImport,
+  IconInfoCircle,
+  IconListDetails,
   IconPlus,
 } from "@tabler/icons-react";
 import { ALIPAY, PRODUCTS, labels, valuationId } from "./catalog";
-import { amount, color, dateInput, grams, message, shortDate, shortTime, signed } from "./format";
+import { amount, color, dateInput, formatTime, grams, message, shortDate, shortTime, signed } from "./format";
 import { saveTransactions } from "./storage";
 import type { HoldingTransaction, TransactionType } from "./types";
 import type { ViewProps } from "./useGold";
@@ -24,6 +27,7 @@ function EntryButton({ model }: ViewProps) {
 export function HoldingsView({ model }: ViewProps) {
   const { book, settings } = model;
   const hidden = settings.privacy;
+  const showAllocation = !hidden && book.rows.length > 1;
   function metric(label: string, value?: number) {
     return (
       <span>
@@ -33,6 +37,7 @@ export function HoldingsView({ model }: ViewProps) {
     );
   }
   const missing = book.marketValue == null;
+  const referenceTime = book.referenceTime;
   return (
     <>
       <Header
@@ -60,9 +65,15 @@ export function HoldingsView({ model }: ViewProps) {
           {metric("已实现", book.realized)}
         </div>
         {book.invalid && <p className="warning">{book.invalid}</p>}
-        {(missing || book.today == null) && (
-          <p className="warning">
-            {missing ? "缺少有效报价，暂不汇总市值与盈亏" : "缺少昨价，暂不计算今日收益"}
+        {(missing || referenceTime || book.today == null) && (
+          <p className="quote-note">
+            <IconInfoCircle size={16} />
+            {missing
+              ? "缺少有效报价，暂不汇总市值与盈亏"
+              : referenceTime
+                ? (book.referenceCount > 1 ? "参考估值 · 最早报价 " : "参考估值 · 上次报价 ") +
+                  dateInput(referenceTime).replace("T", " ")
+                : "缺少昨价，暂不计算今日收益"}
           </p>
         )}
         {book.weight > 0 ? (
@@ -86,7 +97,7 @@ export function HoldingsView({ model }: ViewProps) {
                 </div>
               )}
             </details>
-            {!hidden && (
+            {showAllocation && (
               <div className="allocation" aria-label="克数占比">
                 {book.rows.map(({ position }) => {
                   const percent = (position.grams / book.weight) * 100;
@@ -102,7 +113,7 @@ export function HoldingsView({ model }: ViewProps) {
                 })}
               </div>
             )}
-            {!hidden && (
+            {showAllocation && (
               <div className="legend">
                 {book.positions.map((p) => (
                   <span key={p.quoteId}>
@@ -113,7 +124,7 @@ export function HoldingsView({ model }: ViewProps) {
               </div>
             )}
             <h2>平台持仓</h2>
-            {book.rows.map(({ position: p, profit, marketValue, quote }) => (
+            {book.rows.map(({ position: p, profit, marketValue, quote, referenceTime: asOf }) => (
               <details className="holding" key={p.quoteId}>
                 <summary>
                   <span>
@@ -129,9 +140,12 @@ export function HoldingsView({ model }: ViewProps) {
                     <span>成本 {amount(p.averageCost)} 元/克</span>
                     <span>收益率 {profit == null ? "—" : signed((profit / p.cost) * 100) + "%"}</span>
                     <button className="accent" onClick={() => model.go("detail", p.valuationQuoteId)}>
-                      {p.quoteId === ALIPAY ? "Au99.99 参考估值" : "现价"} {amount(quote?.price)}
+                      {p.quoteId === ALIPAY ? "Au99.99 参考价" : asOf ? "上次报价" : "现价"} {amount(quote?.price)}
                       <IconChevronRight size={14} />
                     </button>
+                    {asOf && (
+                      <small className="holding-time">报价时间 {dateInput(asOf).replace("T", " ")}（北京时间）</small>
+                    )}
                   </div>
                 )}
               </details>
@@ -139,10 +153,13 @@ export function HoldingsView({ model }: ViewProps) {
             {book.rows.some((r) => r.position.quoteId === ALIPAY) && <small>支付宝按 Au99.99 参考估值</small>}
           </>
         ) : (
-          <Empty>{model.transactions.length ? "已全部卖出" : "暂无持仓，点击「记一笔」录入买入记录"}</Empty>
+          <Empty>{model.transactions.length ? "已全部卖出" : "暂无持仓，可导入交易记录或手动记一笔"}</Empty>
         )}
         <LinkRow onClick={() => model.go("trades")}>
-          <h3>交易明细</h3>
+          <span className="inline"><IconListDetails size={19} />交易明细</span>
+        </LinkRow>
+        <LinkRow onClick={() => model.go("importTrades")}>
+          <span className="inline"><IconFileImport size={19} />批量导入交易</span>
         </LinkRow>
       </div>
     </>
@@ -218,7 +235,7 @@ export function Trades({ model }: ViewProps) {
             <span>
               <strong>{labels[t.quoteId] ?? t.quoteName}</strong>
               <small>
-                {shortDate(t.createdAt)}　{shortTime(t.createdAt)}
+                {shortDate(t.createdAt)}　{t.createdAt % 60000 ? formatTime(t.createdAt) : shortTime(t.createdAt)}
               </small>
             </span>
             <span>
@@ -241,7 +258,8 @@ export function TradeEditor({ model }: ViewProps) {
   const original = model.transactions.find((t) => t.id === model.route.edit);
   const [id, setId] = useState(original?.quoteId ?? PRODUCTS[0]);
   const [type, setType] = useState<TransactionType>(original?.type ?? "buy");
-  const [time, setTime] = useState(dateInput(original?.createdAt ?? Date.now()));
+  const showSeconds = !!(original && original.createdAt % 60000);
+  const [time, setTime] = useState(dateInput(original?.createdAt ?? Date.now(), showSeconds));
   const [weight, setWeight] = useState(original ? editablePrice(original.grams) : "");
   const [price, setPrice] = useState(
     original ? editablePrice(original.price) : (model.live(valuationId(id))?.price.toFixed(2) ?? ""),
@@ -256,9 +274,9 @@ export function TradeEditor({ model }: ViewProps) {
     setSaving(true);
     try {
       const createdAt =
-        original && time === dateInput(original.createdAt)
+        original && time === dateInput(original.createdAt, showSeconds)
           ? original.createdAt
-          : Date.parse(time + ":00+08:00");
+          : Date.parse(time + "+08:00");
       const trade: HoldingTransaction = {
         id: original?.id ?? crypto.randomUUID(),
         quoteId: id,
@@ -334,7 +352,8 @@ export function TradeEditor({ model }: ViewProps) {
             aria-label="成交时间"
             type="datetime-local"
             value={time}
-            max={dateInput(Date.now())}
+            step={showSeconds ? 1 : 60}
+            max={dateInput(Date.now(), showSeconds)}
             onChange={(e) => setTime(e.target.value)}
           />
         </label>

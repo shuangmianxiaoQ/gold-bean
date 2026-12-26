@@ -22,7 +22,7 @@ import {
   labels,
   visibleIds,
 } from "./catalog";
-import { amount, color, formatTime, shortDate, signed } from "./format";
+import { amount, color, formatTime, shortDate, shortTime, signed } from "./format";
 import { chinaDayStart, priceChange } from "./quoteMetrics";
 import type { Quote } from "./types";
 import { TrendChart, timeRange, type Period } from "./TrendChart";
@@ -31,8 +31,14 @@ import type { Model, ViewProps } from "./useGold";
 import "./market.css";
 
 function Change({ q, model, compact = false }: { q: Quote; model: Model; compact?: boolean }) {
-  if (!model.live(q.id))
-    return <small className="warning">{compact ? "上次报价" : "上次报价 " + formatTime(q.sourceTime)}</small>;
+  if (!model.live(q.id)) {
+    const date = model.reopenAt && q.sourceTime ? shortDate(q.sourceTime) + " " : "";
+    return (
+      <small className={model.reopenAt ? "muted" : "warning"}>
+        {compact ? "上次报价" : "上次报价 " + date + formatTime(q.sourceTime)}
+      </small>
+    );
+  }
   const { amount: delta, daily } = priceChange(q, model.snapshot?.previousPrices[q.id]);
   const percent =
     q.changePercent ?? (q.yesterdayPrice && delta != null ? (delta / q.yesterdayPrice) * 100 : undefined);
@@ -117,12 +123,17 @@ export function Home({ model }: ViewProps) {
             <Mini q={q} model={model} />
           </button>
         ) : (
-          <Empty>{!first ? "暂无自选行情" : model.busy ? "正在获取行情…" : "当前品种暂无报价"}</Empty>
+          <Empty>
+            {!first ? "暂无自选行情" : model.busy ? "正在获取行情…" :
+              model.reopenAt ? "暂无本地报价，点击右上角手动刷新" : "当前品种暂无报价"}
+          </Empty>
         )}
         <div className="summary">
           <button onClick={() => model.tab("portfolio")}>
             <span>
-              持仓市值
+              {book.referenceTime && book.marketValue != null && !settings.privacy ? (
+                <>参考市值 <small className="summary-time">{shortDate(book.referenceTime)} {shortTime(book.referenceTime)}</small></>
+              ) : "持仓市值"}
               <b>
                 {settings.privacy ? "••••" : book.marketValue == null ? "—" : "¥" + amount(book.marketValue)}
               </b>

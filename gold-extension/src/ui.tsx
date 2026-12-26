@@ -1,7 +1,7 @@
 import { IconArrowLeft, IconChevronRight, IconEye, IconEyeOff, IconRefresh } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import type { ViewProps } from "./useGold";
-import { formatTime } from "./format";
+import { dateInput, formatTime } from "./format";
 
 export function Header({
   title,
@@ -44,16 +44,20 @@ export function Eye({ model }: ViewProps) {
   );
 }
 export function Refresh({ model, stale = false }: { model: ViewProps["model"]; stale?: boolean }) {
+  const closed = model.reopenAt !== null;
+  const title = model.reopenAt
+    ? "周末休市，北京时间 " + dateInput(model.reopenAt).replace("T", " ") + " 恢复自动刷新，点击手动刷新"
+    : "手动刷新";
   return (
     <button
-      className={"refresh " + (model.error || stale ? "warning" : "")}
+      className={"refresh " + (model.error || (stale && !closed) ? "warning" : "")}
       aria-label="手动刷新"
-      title={model.error || "手动刷新"}
+      title={model.error || title}
       disabled={model.busy}
       onClick={() => void model.refresh(true)}
     >
       <IconRefresh size={16} className={model.busy ? "spin" : ""} />
-      {model.error ? "更新失败" : stale ? "上次报价" : formatTime(model.snapshot?.fetchedAt)}
+      {model.error ? "更新失败" : closed ? "周末休市" : stale ? "上次报价" : formatTime(model.snapshot?.fetchedAt)}
     </button>
   );
 }

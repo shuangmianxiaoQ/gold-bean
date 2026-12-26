@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 const data = {};
 const syncData = {};
-const now = Date.now();
+// The mock refresh and its three-day-old server point must both be in trading hours.
+const realNow = Date.now;
+const now = Date.parse("2026-12-10T12:00:00+08:00");
+Date.now = () => now;
 data.extensionSettings = {
   refreshInterval: 60,
   badgeQuoteId: "gold_recycle",
@@ -202,8 +205,8 @@ for (const [quoteId, points] of Object.entries(data.quoteHistory)) {
   }
 }
 
-function refresh() {
-  return new Promise((resolve) => events.message[0]({ type: "refreshQuotes" }, null, resolve));
+function refresh(force = false) {
+  return new Promise((resolve) => events.message[0]({ type: "refreshQuotes", force }, null, resolve));
 }
 
 data.priceAlerts = [{ ...data.priceAlerts[0], enabled: true, completed: false, conditionMet: false }];
@@ -275,10 +278,11 @@ assert.equal(data.badgeText, "--");
 data.extensionSettings = originalSettings;
 data.priceAlerts = originalAlerts;
 
+Date.now = realNow;
 if (process.argv.includes("--live")) {
   globalThis.fetch = liveFetch;
   delete data.quoteSnapshot;
-  const live = await refresh();
+  const live = await refresh(true);
   assert.ok(live.ok, live.error);
   assert.equal(live.snapshot.quotes.length, 9);
   console.log("Live background refresh passed");

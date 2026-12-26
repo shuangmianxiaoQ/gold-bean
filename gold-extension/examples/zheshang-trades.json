@@ -1,0 +1,19 @@
+{
+  "platform": "浙商积存金",
+  "transactions": [
+    {
+      "type": "buy",
+      "time": "2026-01-03 14:15:25",
+      "grams": 5.2368,
+      "price": 895.62,
+      "fee": 1.23
+    },
+    {
+      "type": "sell",
+      "time": "2026-01-03 14:16",
+      "grams": 2,
+      "price": 950,
+      "fee": 2
+    }
+  ]
+}

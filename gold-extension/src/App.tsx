@@ -3,6 +3,7 @@ import { IconBell, IconChartLine, IconStack2, IconScale } from "@tabler/icons-re
 import { useGold, type Model } from "./useGold";
 import { Home, Detail, Spread } from "./Market";
 import { HoldingsView, Trades, TradeEditor } from "./HoldingsView";
+import { TradeImportView } from "./TradeImportView";
 import { Alerts, AlertEditor } from "./AlertsView";
 import { ConverterView } from "./ConverterView";
 import { SettingsView, Watchlist } from "./SettingsView";
@@ -32,6 +33,8 @@ function Screen({ model }: { model: Model }) {
       return <Trades model={model} />;
     case "trade":
       return <TradeEditor model={model} />;
+    case "importTrades":
+      return <TradeImportView model={model} />;
     case "alerts":
     case "history":
       return <Alerts model={model} />;

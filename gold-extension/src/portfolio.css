@@ -1,3 +1,42 @@
+.trade-import {
+  padding-top: 16px;
+  gap: 12px;
+}
+.trade-import textarea {
+  flex: 1;
+  min-height: 180px;
+  resize: none;
+  background: var(--soft);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 12px;
+  font: 14px/1.45 Consolas, monospace;
+  scrollbar-width: thin;
+}
+.trade-import textarea::placeholder {
+  color: var(--muted);
+}
+.import-row {
+  padding: 12px 0;
+  gap: 12px;
+  cursor: pointer;
+}
+.import-row > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.import-row .between + .between {
+  margin-top: 4px;
+}
+.import-row input {
+  flex: none;
+  accent-color: var(--accent);
+}
+.import-footer p {
+  margin-bottom: 8px;
+}
 .portfolio .balance {
   padding-top: 8px;
   font-size: 17px;
@@ -20,6 +59,13 @@
 }
 .portfolio .stats span {
   min-width: 0;
+}
+.portfolio .quote-note {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding-top: 7px;
+  font-size: 13px;
 }
 .weights {
   height: 43px;
@@ -76,10 +122,15 @@
 }
 .portfolio h2 {
   margin: 7px 0 3px;
-  font-size: 19px;
+  font-size: 16px;
+  font-weight: 600;
 }
 .portfolio .link {
   min-height: 44px;
+  font-weight: 500;
+}
+.portfolio .link svg {
+  color: var(--muted);
 }
 .holding {
   border-bottom: 1px solid var(--line);
@@ -117,6 +168,9 @@
 }
 .holding-info button {
   justify-content: flex-start;
+}
+.holding-time {
+  grid-column: 1 / -1;
 }
 .trades,
 .edit-trade {

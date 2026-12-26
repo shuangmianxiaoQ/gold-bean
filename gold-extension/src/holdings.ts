@@ -1,5 +1,5 @@
-import type { HoldingPosition, HoldingTransaction, Quote } from "./types.ts";
-import { valuationId } from "./catalog.ts";
+import type { HoldingPosition, HoldingTransaction, Quote, QuoteHistory, QuoteSnapshot } from "./types.ts";
+import { AU, DOMESTIC, labels, valuationId } from "./catalog.ts";
 import { chinaDayStart } from "./quoteMetrics.ts";
 
 const EPSILON = 1e-8;
@@ -52,6 +52,46 @@ export function validateTransactions(transactions: HoldingTransaction[]) {
 export function calculatePositions(transactions: HoldingTransaction[]) {
   return replay(transactions).positions;
 }
+
+// Keep the source timestamp, not the time we last polled a closed market.
+export function lastValuations(quotes: Quote[], now = Date.now()) {
+  const latest = new Map<string, Quote>();
+  for (const q of quotes) {
+    if (!DOMESTIC.includes(q.id) || !Number.isFinite(q.price) || q.price <= 0) continue;
+    if (!q.sourceTime || !Number.isFinite(q.sourceTime) || q.sourceTime <= 0 || q.sourceTime > now) continue;
+    if (q.sourceTime >= (latest.get(q.id)?.sourceTime ?? 0)) latest.set(q.id, q);
+  }
+  return [...latest.values()];
+}
+
+// Historical samples also cover installations that predate the last-quote cache.
+export function portfolioWithReferences(
+  transactions: HoldingTransaction[],
+  fresh: Quote[],
+  snapshot: QuoteSnapshot | null,
+  history: QuoteHistory,
+  now = Date.now(),
+) {
+  const samples: Quote[] = [];
+  for (const id of DOMESTIC) {
+    const point = history[id]?.at(-1);
+    if (point) samples.push({
+      id, name: labels[id], category: id === AU ? "domestic" : "accumulation",
+      price: point.price, sourceTime: point.time, unit: "元/克",
+    });
+  }
+  const references = lastValuations([
+    ...samples, ...(snapshot?.lastValuations ?? []), ...(snapshot?.quotes ?? []),
+  ], now).filter((q) => !fresh.some((live) => live.id === q.id));
+  const book = portfolio(transactions, [...fresh, ...references], now);
+  const rows = book.rows.map((row) => ({
+    ...row,
+    referenceTime: references.find((q) => q.id === row.position.valuationQuoteId)?.sourceTime,
+  }));
+  const times = rows.flatMap((row) => row.referenceTime ? [row.referenceTime] : []);
+  return { ...book, rows, referenceTime: times.length ? Math.min(...times) : undefined, referenceCount: times.length };
+}
+
 export function valueHoldings(positions: HoldingPosition[], quotes: Quote[]) {
   const rows = positions.map((position) => {
     const quote = quotes.find((q) => q.id === position.valuationQuoteId);
@@ -75,11 +115,15 @@ export function portfolio(transactions: HoldingTransaction[], quotes: Quote[], n
   // Subtract yesterday's cumulative P&L. This handles partial sales, fees and closed positions.
   const start = chinaDayStart(now);
   const opening = replay(transactions.filter((t) => t.createdAt < start));
+  // A previous trading day's "yesterday" is not today's opening baseline.
+  const fromEarlierDay = (q: Quote) => q.sourceTime != null && q.sourceTime < start;
   const prior = quotes.flatMap((q) =>
-    q.yesterdayPrice && q.yesterdayPrice > 0 ? [{ ...q, price: q.yesterdayPrice }] : [],
+    q.yesterdayPrice && q.yesterdayPrice > 0 && !fromEarlierDay(q)
+      ? [{ ...q, price: q.yesterdayPrice }] : [],
   );
   const previous = valueHoldings(opening.positions, prior);
   const today =
-    total == null || previous.profit == null ? undefined : total - opening.realized - previous.profit;
+    total == null || previous.profit == null || current.rows.some(({ quote }) => quote && fromEarlierDay(quote))
+      ? undefined : total - opening.realized - previous.profit;
   return { ...book, ...current, weight, total, today, average: weight ? current.cost / weight : undefined };
 }

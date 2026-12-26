@@ -10,10 +10,11 @@ import {
   STORAGE_KEYS,
 } from "./storage";
 import { isFreshQuote, priceChange } from "./quoteMetrics";
+import { weekendClosed, weekendReopenAt } from "./marketHours";
 import { formatTime } from "./format";
 import { alertTitle, evaluate, inQuietHours } from "./alerts";
 import { appendQuotes, mergeHistory } from "./history";
-import { calculatePositions, portfolio } from "./holdings";
+import { calculatePositions, lastValuations, portfolio } from "./holdings";
 import type {
   GoldApiPayload,
   HistoryApiPayload,
@@ -39,7 +40,9 @@ chrome.runtime.onStartup.addListener(() => {
 });
 
 chrome.alarms.onAlarm.addListener((alarm) => {
-  if (alarm.name === ALARM_NAME) void refreshQuotes();
+  if (alarm.name !== ALARM_NAME) return;
+  if (!alarm.periodInMinutes || weekendClosed()) void schedulePolling();
+  else void refreshQuotes();
 });
 
 chrome.runtime.onMessage.addListener((message: unknown, _sender, sendResponse) => {
@@ -66,21 +69,29 @@ chrome.notifications.onClicked.addListener(() => {
 
 async function bootstrap(): Promise<void> {
   await initializeStorage();
-  await ensureAlarm();
-  await refreshQuotes();
-  await refreshHistoryFromServer();
+  await schedulePolling();
 }
 
-async function ensureAlarm(): Promise<void> {
+async function schedulePolling(): Promise<void> {
+  const reopenAt = weekendReopenAt();
+  if (reopenAt !== null) {
+    // Reuse the same name to replace the 30s alarm with a single wake-up.
+    await chrome.alarms.create(ALARM_NAME, { when: reopenAt });
+    await updateBadge();
+    return;
+  }
   const existing = await chrome.alarms.get(ALARM_NAME);
-  if (!existing) {
+  if (existing?.periodInMinutes !== BACKGROUND_INTERVAL_MINUTES) {
     await chrome.alarms.create(ALARM_NAME, { periodInMinutes: BACKGROUND_INTERVAL_MINUTES });
   }
+  await refreshQuotes();
+  if (!weekendClosed()) await refreshHistoryFromServer();
 }
 
 // Alarms and popup messages can arrive together. Only one request may update storage at a time.
 let inFlight: Promise<RefreshResult> | undefined;
 function refreshQuotes(force = false): Promise<RefreshResult> {
+  if (!force && weekendClosed()) return Promise.resolve({ ok: true });
   inFlight ??= fetchAndStoreQuotes(force).finally(() => {
     inFlight = undefined;
   });
@@ -113,8 +124,25 @@ async function fetchAndStoreQuotes(force: boolean): Promise<RefreshResult> {
       previousSnapshot?.fetchedAt === payload.fetchedAt
         ? previousSnapshot.previousPrices
         : Object.fromEntries(previousSnapshot?.quotes.map((quote) => [quote.id, quote.price]) ?? []);
-    const snapshot: QuoteSnapshot = { ...payload, previousPrices };
-    const freshQuotes = payload.quotes.filter((quote) => isFreshQuote(quote, payload));
+    const snapshot: QuoteSnapshot = {
+      ...payload,
+      previousPrices,
+      lastValuations: lastValuations([
+        ...(previousSnapshot?.lastValuations ?? []),
+        ...(previousSnapshot?.quotes ?? []),
+        ...payload.quotes,
+      ]),
+    };
+    // Manual weekend refreshes update the display only, including an in-flight
+    // request that started before Friday's close and finished just afterwards.
+    if (weekendClosed()) {
+      await chrome.storage.local.set({ [STORAGE_KEYS.snapshot]: snapshot });
+      await updateBadge(snapshot);
+      return { ok: true, snapshot };
+    }
+    const freshQuotes = payload.quotes.filter(
+      (quote) => isFreshQuote(quote, payload) && !weekendClosed(quote.sourceTime),
+    );
     const history = appendQuotes(await getHistory(), freshQuotes, payload.fetchedAt);
 
     await chrome.storage.local.set({
@@ -126,7 +154,7 @@ async function fetchAndStoreQuotes(force: boolean): Promise<RefreshResult> {
     await evaluateAlerts(freshQuotes, history);
     return { ok: true, snapshot };
   } catch (error) {
-    await markBadgeStale(errorMessage(error));
+    await markBadgeStale("更新失败：" + errorMessage(error));
     return { ok: false, error: errorMessage(error) };
   } finally {
     clearTimeout(timeout);
@@ -144,14 +172,17 @@ async function refreshHistoryFromServer(): Promise<void> {
     });
     if (!response.ok) return;
     const payload = (await response.json()) as Partial<HistoryApiPayload>;
-    if (
-      !payload.success ||
-      !payload.history ||
-      !Object.values(payload.history).some((points) => points.length)
-    )
-      return;
+    if (!payload.success || !payload.history || weekendClosed()) return;
+    // Other clients can still poll the shared Worker over the weekend.
+    const marketHistory: QuoteHistory = {};
+    for (const [id, points] of Object.entries(payload.history)) {
+      if (!Array.isArray(points)) continue;
+      const tradingPoints = points.filter((point) => Number.isFinite(point?.time) && !weekendClosed(point.time));
+      if (tradingPoints.length) marketHistory[id] = tradingPoints;
+    }
+    if (!Object.keys(marketHistory).length) return;
     // Older cloud points may fill gaps but must never replace local samples.
-    const merged = mergeHistory(payload.history, await getHistory(), Date.now());
+    const merged = mergeHistory(marketHistory, await getHistory(), Date.now());
     await chrome.storage.local.set({ [STORAGE_KEYS.history]: merged });
   } catch {
     // The locally collected history remains available when the public history endpoint is offline.
@@ -225,6 +256,7 @@ async function updateBadge(snapshot?: QuoteSnapshot | null): Promise<void> {
     getSettings(),
   ]);
   if (!currentSnapshot) return markBadgeUnavailable();
+  if (weekendClosed()) return markBadgeStale("周末休市");
   if (settings.badgeMode === "return") {
     if (settings.privacy) return markBadgeUnavailable("已隐藏持仓收益率");
     const fresh = currentSnapshot.quotes.filter((q) => isFreshQuote(q, currentSnapshot));
@@ -278,7 +310,7 @@ async function markBadgeUnavailable(title = "暂无报价"): Promise<void> {
 
 async function markBadgeStale(reason: string): Promise<void> {
   const [snapshot, settings] = await Promise.all([getSnapshot(), getSettings()]);
-  if (settings.badgeMode === "return") return markBadgeUnavailable("无法更新持仓收益率");
+  if (settings.badgeMode === "return") return markBadgeUnavailable(weekendClosed() ? "周末休市" : "无法更新持仓收益率");
   const quote = snapshot?.quotes.find((item) => item.id === settings.badgeQuoteId);
   if (!quote) return markBadgeUnavailable();
   await Promise.all([
@@ -287,7 +319,7 @@ async function markBadgeStale(reason: string): Promise<void> {
     }),
     chrome.action.setBadgeBackgroundColor({ color: "#555A60" }),
     chrome.action.setTitle({
-      title: `${quote.name} ${formatPrice(quote.price)} ${quote.unit}\n更新失败：${reason}`,
+      title: `${quote.name} ${formatPrice(quote.price)} ${quote.unit}\n${reason}`,
     }),
   ]);
 }

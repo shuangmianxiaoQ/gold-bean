@@ -18,11 +18,12 @@ import {
   type SyncStatus,
 } from "./types";
 import { isFreshQuote } from "./quoteMetrics";
-import { portfolio } from "./holdings";
+import { weekendReopenAt } from "./marketHours";
+import { portfolioWithReferences } from "./holdings";
 import { message } from "./format";
 
 export type Tab = "home" | "portfolio" | "spread" | "alerts";
-type Screen = Tab | "detail" | "converter" | "settings" | "watch" | "trades" | "trade" | "alert" | "history";
+type Screen = Tab | "detail" | "converter" | "settings" | "watch" | "trades" | "trade" | "importTrades" | "alert" | "history";
 export type Route = { page: Screen; id?: string; edit?: string };
 export type Model = ReturnType<typeof useGold>;
 export type ViewProps = { model: Model };
@@ -45,11 +46,15 @@ export function useGold() {
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [reopenAt, setReopenAt] = useState(() => weekendReopenAt());
   const refreshing = useRef(false);
   const [loaded, setLoaded] = useState(false);
   const { settings, transactions } = personal;
 
   const refresh = useCallback(async (force = false) => {
+    const nextOpen = weekendReopenAt();
+    setReopenAt(nextOpen);
+    if (nextOpen !== null && !force) return;
     if (refreshing.current) return;
     refreshing.current = true;
     setBusy(true);
@@ -89,6 +94,7 @@ export function useGold() {
     const onChange = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
       if (area !== "local") return;
       if (changes[keys.snapshot]) {
+        setReopenAt(weekendReopenAt());
         setSnapshot(changes[keys.snapshot].newValue as QuoteSnapshot);
         setError("");
       }
@@ -108,9 +114,13 @@ export function useGold() {
     };
   }, [refresh]);
   useEffect(() => {
+    if (reopenAt !== null) {
+      const timer = setTimeout(() => setReopenAt(weekendReopenAt()), Math.max(0, reopenAt - Date.now()));
+      return () => clearTimeout(timer);
+    }
     const timer = setInterval(() => void refresh(), settings.refreshInterval * 1000);
     return () => clearInterval(timer);
-  }, [refresh, settings.refreshInterval]);
+  }, [refresh, settings.refreshInterval, reopenAt]);
   useEffect(() => {
     if (!notice) return;
     const timeout = setTimeout(() => setNotice(""), 3500);
@@ -127,10 +137,11 @@ export function useGold() {
     }
   };
   const quotes = snapshot?.quotes ?? [];
-  const fresh = snapshot && !error ? quotes.filter((q) => isFreshQuote(q, snapshot)) : [];
-  const quote = (id: string) => quotes.find((q) => q.id === id);
+  const fresh = snapshot && !error && reopenAt === null ? quotes.filter((q) => isFreshQuote(q, snapshot)) : [];
+  const quote = (id: string) => quotes.find((q) => q.id === id)
+    ?? (reopenAt ? snapshot?.lastValuations?.find((q) => q.id === id) : undefined);
   const live = (id: string) => fresh.find((q) => q.id === id);
-  const book = portfolio(transactions, fresh);
+  const book = portfolioWithReferences(transactions, fresh, snapshot, history);
   return {
     route,
     go,
@@ -149,6 +160,7 @@ export function useGold() {
     fresh,
     refresh,
     busy,
+    reopenAt,
     error,
     notice,
     setNotice,
